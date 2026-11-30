@@ -20,7 +20,14 @@ import {
     LockClosedIcon,
     PencilSquareIcon,
     AcademicCapIcon,
+    SparklesIcon,
+    ArrowPathIcon,
 } from '@heroicons/vue/24/outline';
+import {
+    analyzeAndGenerateQuranNote,
+    findMatchingAutoVariant,
+    MAX_TEACHER_NOTE_LENGTH,
+} from '@/Utils/quranAutoNote';
 
 const props = defineProps({
     unit: Object,
@@ -44,8 +51,59 @@ const props = defineProps({
 const grades = ['-', 'A', 'B', 'C', 'D'];
 const showLegendMap = ref({});
 const isSaving = ref(false);
+const autoNoteEnabled = ref(true);
 const localEntries = ref({});
 const initialSnapshot = ref({});
+const noteModeMap = ref({});
+const initialNoteModeMap = ref({});
+const noteVariantMap = ref({});
+const initialNoteVariantMap = ref({});
+
+const shouldPassUnitId = computed(() => props.isGlobalAdmin || (props.eligibleUnits?.length || 0) > 1);
+
+const getLevelRubrics = (levelId) => {
+    if (levelId !== null && levelId !== undefined && props.levelRubricsByLevel?.[String(levelId)]) {
+        return props.levelRubricsByLevel[String(levelId)];
+    }
+    return props.rubrics || { materi: [], surah_pendek: [], doa_harian: [], hadist: [] };
+};
+
+const getStudentRubricItems = (st) => {
+    const lvlRub = getLevelRubrics(st?.level_id);
+    const items = [
+        ...(lvlRub.materi || []),
+        ...(lvlRub.surah_pendek || []),
+    ];
+    if (!props.usesGradeRubrics) {
+        items.push(...(lvlRub.hadist || []));
+        items.push(...(lvlRub.doa_harian || []));
+    } else if (st?.grade_level) {
+        const gRub = props.gradeRubricsByGrade?.[String(st.grade_level)] || {};
+        ['hadist', 'doa_harian', 'niat_sholat', 'bacaan_sholat'].forEach(cat => {
+            (gRub[cat] || []).forEach(i => items.push(i));
+        });
+    }
+    return items;
+};
+
+const getStudentRubricIds = (st) => getStudentRubricItems(st).map(i => String(i.id));
+
+const buildStudentScoredItems = (st, gradesObj) => {
+    const gMap = gradesObj || {};
+    return getStudentRubricItems(st).map(item => ({
+        title: item.title,
+        category: item.category,
+        grade: gMap[String(item.id)] || '-',
+    }));
+};
+
+const buildStudentNoteContext = (st, variant = 0) => ({
+    studentId: st?.student_id,
+    levelId: st?.level_id ?? props.selectedGroup?.level_id ?? 0,
+    levelName: st?.level_name || props.selectedGroup?.level_name || '',
+    semester: props.semester || 'ganjil',
+    variant,
+});
 
 const cloneEntries = (students) => {
     const map = {};
@@ -61,6 +119,31 @@ const cloneEntries = (students) => {
 const hydrateLocal = () => {
     localEntries.value = cloneEntries(props.students);
     initialSnapshot.value = JSON.parse(JSON.stringify(localEntries.value));
+
+    const modes = {};
+    const variants = {};
+    (props.students || []).forEach(st => {
+        const existing = String(st.teacher_note || '').trim();
+        if (!existing) {
+            modes[st.student_id] = 'auto';
+            variants[st.student_id] = 0;
+        } else {
+            const scoredItems = buildStudentScoredItems(st, st.grades);
+            const matched = findMatchingAutoVariant(existing, scoredItems, buildStudentNoteContext(st, 0), 4);
+            if (matched >= 0) {
+                modes[st.student_id] = 'auto';
+                variants[st.student_id] = matched;
+            } else {
+                modes[st.student_id] = 'manual';
+                variants[st.student_id] = 0;
+            }
+        }
+    });
+
+    noteModeMap.value = modes;
+    initialNoteModeMap.value = { ...modes };
+    noteVariantMap.value = variants;
+    initialNoteVariantMap.value = { ...variants };
 };
 
 watch(() => props.students, hydrateLocal, { immediate: true });
@@ -81,33 +164,106 @@ const isDirty = computed(() => dirtyStudentIds.value.size > 0);
 
 const discardChanges = () => {
     localEntries.value = JSON.parse(JSON.stringify(initialSnapshot.value));
+    noteModeMap.value = { ...initialNoteModeMap.value };
+    noteVariantMap.value = { ...initialNoteVariantMap.value };
 };
 
-const shouldPassUnitId = computed(() => props.isGlobalAdmin || (props.eligibleUnits?.length || 0) > 1);
+const studentById = (studentId) => (props.students || []).find(s => s.student_id === studentId);
 
-const getLevelRubrics = (levelId) => {
-    if (levelId !== null && levelId !== undefined && props.levelRubricsByLevel?.[String(levelId)]) {
-        return props.levelRubricsByLevel[String(levelId)];
-    }
-    return props.rubrics || { materi: [], surah_pendek: [], doa_harian: [], hadist: [] };
+const getStudentAutoAnalysis = (st) => {
+    if (!st) return { note: '', profile: 'EMPTY', profileLabel: 'Belum Dinilai', stats: { total: 0, A: 0, B: 0, C: 0, D: 0, avg: 0 } };
+    const entryGrades = localEntries.value[st.student_id]?.grades || {};
+    const scoredItems = buildStudentScoredItems(st, entryGrades);
+    const variant = noteVariantMap.value[st.student_id] || 0;
+    return analyzeAndGenerateQuranNote(scoredItems, buildStudentNoteContext(st, variant));
 };
 
-const getStudentRubricIds = (st) => {
-    const lvlRub = getLevelRubrics(st?.level_id);
-    const ids = [
-        ...(lvlRub.materi || []).map(i => String(i.id)),
-        ...(lvlRub.surah_pendek || []).map(i => String(i.id)),
-    ];
-    if (!props.usesGradeRubrics) {
-        ids.push(...(lvlRub.hadist || []).map(i => String(i.id)));
-        ids.push(...(lvlRub.doa_harian || []).map(i => String(i.id)));
-    } else if (st?.grade_level) {
-        const gRub = props.gradeRubricsByGrade?.[String(st.grade_level)] || {};
-        ['hadist', 'doa_harian', 'niat_sholat', 'bacaan_sholat'].forEach(cat => {
-            (gRub[cat] || []).forEach(i => ids.push(String(i.id)));
-        });
+const studentAnalysisMap = computed(() => {
+    const map = {};
+    for (const st of props.students || []) {
+        map[st.student_id] = getStudentAutoAnalysis(st);
     }
-    return ids;
+    return map;
+});
+
+const syncAutoNoteForStudent = (studentId, force = false) => {
+    const entry = localEntries.value[studentId];
+    if (!entry) return;
+    const mode = noteModeMap.value[studentId] || 'auto';
+    if (!force && (!autoNoteEnabled.value || mode !== 'auto')) return;
+
+    const st = studentById(studentId);
+    if (!st) return;
+
+    const result = getStudentAutoAnalysis(st);
+    entry.teacher_note = result.note;
+};
+
+const onGradeChanged = (studentId) => {
+    syncAutoNoteForStudent(studentId, false);
+};
+
+const onManualNoteInput = (studentId) => {
+    noteModeMap.value = { ...noteModeMap.value, [studentId]: 'manual' };
+};
+
+const applyAutoNote = (studentId) => {
+    noteModeMap.value = { ...noteModeMap.value, [studentId]: 'auto' };
+    syncAutoNoteForStudent(studentId, true);
+};
+
+const cycleNoteVariant = (studentId) => {
+    const nextVariant = ((noteVariantMap.value[studentId] || 0) + 1) % 4;
+    noteModeMap.value = { ...noteModeMap.value, [studentId]: 'auto' };
+    noteVariantMap.value = { ...noteVariantMap.value, [studentId]: nextVariant };
+    syncAutoNoteForStudent(studentId, true);
+};
+
+const profileBadgeClass = (profile) => {
+    if (['ALL_A', 'SINGLE_A', 'AB_DOM_A'].includes(profile)) {
+        return 'bg-emerald-50 text-emerald-700 border-emerald-200/80';
+    }
+    if (['ALL_B', 'SINGLE_B', 'AB_BALANCED', 'AB_DOM_B', 'ABC_HIGH'].includes(profile)) {
+        return 'bg-sky-50 text-sky-700 border-sky-200/80';
+    }
+    if (['ALL_D', 'SINGLE_D', 'CD_DOM_D', 'AD_POLARIZED', 'BD_MIX', 'ABD_MIX', 'ACD_MIX', 'BCD_LOW', 'ABCD_LOW'].includes(profile)) {
+        return 'bg-rose-50 text-rose-700 border-rose-200/80';
+    }
+    return 'bg-amber-50 text-amber-700 border-amber-200/80';
+};
+
+const autoFillEligibleCount = computed(() => {
+    let count = 0;
+    for (const st of props.students || []) {
+        const entry = localEntries.value[st.student_id];
+        if (!entry) continue;
+        const analysis = getStudentAutoAnalysis(st);
+        if (analysis.stats.total === 0) continue;
+        const mode = noteModeMap.value[st.student_id] || 'auto';
+        const curNote = String(entry.teacher_note || '').trim();
+        if (!curNote || (mode === 'auto' && curNote !== analysis.note)) {
+            count++;
+        }
+    }
+    return count;
+});
+
+const hasAnyGradedStudent = computed(() => {
+    return (props.students || []).some(st => studentProgress(st).filled > 0);
+});
+
+const autoFillAllGroupNotes = () => {
+    for (const st of props.students || []) {
+        const entry = localEntries.value[st.student_id];
+        if (!entry) continue;
+        if (studentProgress(st).filled === 0) continue;
+        const curNote = String(entry.teacher_note || '').trim();
+        const mode = noteModeMap.value[st.student_id] || 'auto';
+        if (!curNote || mode === 'auto') {
+            noteModeMap.value = { ...noteModeMap.value, [st.student_id]: 'auto' };
+            syncAutoNoteForStudent(st.student_id, true);
+        }
+    }
 };
 
 const studentProgress = (st) => {
@@ -223,9 +379,11 @@ const onGradeKeydown = (e, studentId, itemId) => {
     if (['A', 'B', 'C', 'D'].includes(key)) {
         e.preventDefault();
         localEntries.value[studentId].grades[String(itemId)] = key;
+        onGradeChanged(studentId);
     } else if (e.key === '-' || e.key === 'Backspace' || e.key === 'Delete') {
         e.preventDefault();
         localEntries.value[studentId].grades[String(itemId)] = '-';
+        onGradeChanged(studentId);
     }
 };
 
@@ -267,6 +425,7 @@ const saveAllScores = () => {
         student_id: st.student_id,
         grades: localEntries.value[st.student_id]?.grades || {},
         teacher_note: localEntries.value[st.student_id]?.teacher_note || '',
+        note_mode: noteModeMap.value[st.student_id] || 'auto',
     }));
 
     router.post(route('quran.assessments.store'), {
@@ -279,6 +438,8 @@ const saveAllScores = () => {
         preserveScroll: true,
         onSuccess: () => {
             initialSnapshot.value = JSON.parse(JSON.stringify(localEntries.value));
+            initialNoteModeMap.value = { ...noteModeMap.value };
+            initialNoteVariantMap.value = { ...noteVariantMap.value };
         },
         onFinish: () => {
             isSaving.value = false;
@@ -298,6 +459,13 @@ const mobileStudent = computed(() => {
 const mobileStudentProgress = computed(() => {
     if (!mobileStudent.value) return { filled: 0, total: 0, percent: 0 };
     return studentProgress(mobileStudent.value);
+});
+
+const mobileStudentAnalysis = computed(() => {
+    if (!mobileStudent.value) {
+        return { note: '', profile: 'EMPTY', profileLabel: 'Belum Dinilai', stats: { total: 0, A: 0, B: 0, C: 0, D: 0, avg: 0 } };
+    }
+    return getStudentAutoAnalysis(mobileStudent.value);
 });
 
 const mobileRubricBlocks = computed(() => {
@@ -345,12 +513,14 @@ const closeMobileInput = () => {
 const setMobileGrade = (studentId, itemId, g) => {
     const cur = localEntries.value[studentId].grades[String(itemId)];
     localEntries.value[studentId].grades[String(itemId)] = cur === g ? '-' : g;
+    onGradeChanged(studentId);
 };
 
 const fillCategoryGrades = (studentId, items, grade) => {
     items.forEach(item => {
         localEntries.value[studentId].grades[String(item.id)] = grade;
     });
+    onGradeChanged(studentId);
 };
 
 const scrollToSheetSection = (sectionId) => {
@@ -565,12 +735,41 @@ onUnmounted(() => window.removeEventListener('beforeunload', handleBeforeUnload)
                             </p>
                         </div>
 
-                        <div class="flex items-center gap-1.5 text-[11px] text-slate-400 shrink-0">
-                            <kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono text-[10px]">A</kbd>
-                            <kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono text-[10px]">B</kbd>
-                            <kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono text-[10px]">C</kbd>
-                            <kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono text-[10px]">D</kbd>
-                            <span>ketik cepat di sel</span>
+                        <div class="flex flex-wrap items-center justify-end gap-2 shrink-0">
+                            <button
+                                type="button"
+                                @click="autoNoteEnabled = !autoNoteEnabled"
+                                :title="autoNoteEnabled ? 'Catatan otomatis aktif saat mengubah nilai' : 'Catatan otomatis sedang dijeda'"
+                                class="h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors inline-flex items-center gap-1.5"
+                                :class="autoNoteEnabled
+                                    ? 'bg-teal-50 text-[#00796B] border-teal-200/80 hover:bg-teal-100/70'
+                                    : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200/70'"
+                            >
+                                <SparklesIcon class="w-3.5 h-3.5" />
+                                <span>Auto-Catatan: {{ autoNoteEnabled ? 'Aktif' : 'Jeda' }}</span>
+                            </button>
+
+                            <button
+                                v-if="hasAnyGradedStudent"
+                                type="button"
+                                @click="autoFillAllGroupNotes"
+                                title="Isi atau segarkan catatan otomatis untuk seluruh siswa bernilai (tidak menimpa catatan manual)"
+                                class="h-7 px-2.5 rounded-lg text-[11px] font-medium border transition-colors inline-flex items-center gap-1.5"
+                                :class="autoFillEligibleCount > 0
+                                    ? 'bg-[#00796B] text-white border-[#00796B] hover:bg-[#00695C] shadow-xs'
+                                    : 'bg-white text-slate-600 border-slate-200 hover:border-[#00796B]/40 hover:text-[#00796B]'"
+                            >
+                                <ArrowPathIcon class="w-3.5 h-3.5" />
+                                <span>{{ autoFillEligibleCount > 0 ? `Isi Otomatis (${autoFillEligibleCount})` : 'Segarkan Catatan' }}</span>
+                            </button>
+
+                            <div class="hidden xl:flex items-center gap-1 text-[11px] text-slate-400 pl-1 border-l border-slate-200/80">
+                                <kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono text-[10px]">A</kbd>
+                                <kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono text-[10px]">B</kbd>
+                                <kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono text-[10px]">C</kbd>
+                                <kbd class="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 font-mono text-[10px]">D</kbd>
+                                <span>ketik cepat</span>
+                            </div>
                         </div>
                     </div>
 
@@ -687,6 +886,7 @@ onUnmounted(() => window.removeEventListener('beforeunload', handleBeforeUnload)
                                                 <td v-for="item in sec.materi" :key="'m'+st.student_id+item.id" class="px-1 py-2 text-center border-l border-slate-100">
                                                     <select
                                                         v-model="localEntries[st.student_id].grades[String(item.id)]"
+                                                        @change="onGradeChanged(st.student_id)"
                                                         @keydown="(e) => onGradeKeydown(e, st.student_id, item.id)"
                                                         :title="item.title"
                                                         :class="['w-14 h-8 rounded-lg border text-center text-xs transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#00796B]/25', gradeSelectClass(localEntries[st.student_id].grades[String(item.id)])]"
@@ -697,6 +897,7 @@ onUnmounted(() => window.removeEventListener('beforeunload', handleBeforeUnload)
                                                 <td v-for="item in sec.surah" :key="'s'+st.student_id+item.id" class="px-1 py-2 text-center border-l border-slate-100">
                                                     <select
                                                         v-model="localEntries[st.student_id].grades[String(item.id)]"
+                                                        @change="onGradeChanged(st.student_id)"
                                                         @keydown="(e) => onGradeKeydown(e, st.student_id, item.id)"
                                                         :title="item.title"
                                                         :class="['w-14 h-8 rounded-lg border text-center text-xs transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#00796B]/25', gradeSelectClass(localEntries[st.student_id].grades[String(item.id)])]"
@@ -707,6 +908,7 @@ onUnmounted(() => window.removeEventListener('beforeunload', handleBeforeUnload)
                                                 <td v-for="item in sec.hadist" :key="'h'+st.student_id+item.id" class="px-1 py-2 text-center border-l border-slate-100">
                                                     <select
                                                         v-model="localEntries[st.student_id].grades[String(item.id)]"
+                                                        @change="onGradeChanged(st.student_id)"
                                                         @keydown="(e) => onGradeKeydown(e, st.student_id, item.id)"
                                                         :title="item.title"
                                                         :class="['w-14 h-8 rounded-lg border text-center text-xs transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#00796B]/25', gradeSelectClass(localEntries[st.student_id].grades[String(item.id)])]"
@@ -717,6 +919,7 @@ onUnmounted(() => window.removeEventListener('beforeunload', handleBeforeUnload)
                                                 <td v-for="item in sec.doa" :key="'d'+st.student_id+item.id" class="px-1 py-2 text-center border-l border-slate-100">
                                                     <select
                                                         v-model="localEntries[st.student_id].grades[String(item.id)]"
+                                                        @change="onGradeChanged(st.student_id)"
                                                         @keydown="(e) => onGradeKeydown(e, st.student_id, item.id)"
                                                         :title="item.title"
                                                         :class="['w-14 h-8 rounded-lg border text-center text-xs transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#00796B]/25', gradeSelectClass(localEntries[st.student_id].grades[String(item.id)])]"
@@ -727,6 +930,7 @@ onUnmounted(() => window.removeEventListener('beforeunload', handleBeforeUnload)
                                                 <td v-for="item in sec.niatSholat" :key="'n'+st.student_id+item.id" class="px-1 py-2 text-center border-l border-slate-100">
                                                     <select
                                                         v-model="localEntries[st.student_id].grades[String(item.id)]"
+                                                        @change="onGradeChanged(st.student_id)"
                                                         @keydown="(e) => onGradeKeydown(e, st.student_id, item.id)"
                                                         :title="item.title"
                                                         :class="['w-14 h-8 rounded-lg border text-center text-xs transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#00796B]/25', gradeSelectClass(localEntries[st.student_id].grades[String(item.id)])]"
@@ -737,6 +941,7 @@ onUnmounted(() => window.removeEventListener('beforeunload', handleBeforeUnload)
                                                 <td v-for="item in sec.bacaanSholat" :key="'b'+st.student_id+item.id" class="px-1 py-2 text-center border-l border-slate-100">
                                                     <select
                                                         v-model="localEntries[st.student_id].grades[String(item.id)]"
+                                                        @change="onGradeChanged(st.student_id)"
                                                         @keydown="(e) => onGradeKeydown(e, st.student_id, item.id)"
                                                         :title="item.title"
                                                         :class="['w-14 h-8 rounded-lg border text-center text-xs transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#00796B]/25', gradeSelectClass(localEntries[st.student_id].grades[String(item.id)])]"
@@ -751,21 +956,61 @@ onUnmounted(() => window.removeEventListener('beforeunload', handleBeforeUnload)
                                                     class="px-4 py-1.5 sticky left-0 bg-slate-50/90 border-r border-slate-200/70 z-10"
                                                     :class="dirtyStudentIds.has(st.student_id) ? 'shadow-[inset_3px_0_0_#00796B]' : ''"
                                                 >
-                                                    <span class="inline-flex items-center gap-1 text-[11px] text-slate-400 font-medium">
-                                                        <PencilSquareIcon class="w-3 h-3" />
-                                                        Catatan rapor
-                                                    </span>
+                                                    <div class="flex items-center justify-between gap-1.5">
+                                                        <span class="inline-flex items-center gap-1 text-[11px] text-slate-500 font-medium">
+                                                            <SparklesIcon v-if="(noteModeMap[st.student_id] || 'auto') === 'auto' && autoNoteEnabled" class="w-3 h-3 text-[#00796B]" />
+                                                            <PencilSquareIcon v-else class="w-3 h-3 text-slate-400" />
+                                                            Catatan rapor
+                                                        </span>
+                                                        <span
+                                                            class="px-1.5 py-px rounded text-[9px] font-semibold border"
+                                                            :class="(noteModeMap[st.student_id] || 'auto') === 'auto'
+                                                                ? 'bg-teal-50 text-[#00796B] border-teal-200/80'
+                                                                : 'bg-slate-100 text-slate-500 border-slate-200'"
+                                                        >
+                                                            {{ (noteModeMap[st.student_id] || 'auto') === 'auto' ? 'Auto' : 'Manual' }}
+                                                        </span>
+                                                    </div>
                                                 </td>
                                                 <td :colspan="Math.max(1, sectionColCount(sec))" class="px-2.5 py-1.5">
                                                     <div class="flex items-center gap-2">
+                                                        <span
+                                                            v-if="studentAnalysisMap[st.student_id]?.stats?.total > 0"
+                                                            class="px-2 py-0.5 rounded-md text-[10px] font-semibold border whitespace-nowrap shrink-0"
+                                                            :class="profileBadgeClass(studentAnalysisMap[st.student_id].profile)"
+                                                            :title="`A:${studentAnalysisMap[st.student_id].stats.A} B:${studentAnalysisMap[st.student_id].stats.B} C:${studentAnalysisMap[st.student_id].stats.C} D:${studentAnalysisMap[st.student_id].stats.D}`"
+                                                        >
+                                                            {{ studentAnalysisMap[st.student_id].profileLabel }}
+                                                        </span>
                                                         <input
                                                             v-model="localEntries[st.student_id].teacher_note"
+                                                            @input="onManualNoteInput(st.student_id)"
                                                             type="text"
-                                                            maxlength="300"
-                                                            placeholder="Tulis catatan guru Al-Qur'an (opsional)..."
+                                                            :maxlength="MAX_TEACHER_NOTE_LENGTH"
+                                                            placeholder="Otomatis terisi saat nilai dipilih — atau ketik manual..."
                                                             class="w-full h-7 text-xs bg-transparent hover:bg-white focus:bg-white border border-transparent hover:border-slate-200 focus:border-[#00796B] rounded-md px-2.5 text-slate-700 placeholder:text-slate-400 focus:ring-2 focus:ring-[#00796B]/15 transition-colors"
                                                         />
-                                                        <span class="text-[10px] text-slate-400 tabular-nums shrink-0">{{ (localEntries[st.student_id].teacher_note || '').length }}/300</span>
+                                                        <button
+                                                            v-if="studentProgress(st).filled > 0 && (noteModeMap[st.student_id] || 'auto') === 'auto'"
+                                                            type="button"
+                                                            @click="cycleNoteVariant(st.student_id)"
+                                                            title="Ganti variasi kalimat catatan otomatis"
+                                                            class="h-7 px-2 rounded-md border border-slate-200 bg-white hover:border-[#00796B]/50 hover:text-[#00796B] text-slate-500 text-[10px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors"
+                                                        >
+                                                            <ArrowPathIcon class="w-3 h-3" />
+                                                            <span>Variasi</span>
+                                                        </button>
+                                                        <button
+                                                            v-else-if="studentProgress(st).filled > 0"
+                                                            type="button"
+                                                            @click="applyAutoNote(st.student_id)"
+                                                            title="Kembalikan ke catatan otomatis mengikuti nilai"
+                                                            class="h-7 px-2 rounded-md border border-teal-200 bg-teal-50 hover:bg-teal-100/80 text-[#00796B] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors"
+                                                        >
+                                                            <SparklesIcon class="w-3 h-3" />
+                                                            <span>Auto</span>
+                                                        </button>
+                                                        <span class="text-[10px] text-slate-400 tabular-nums shrink-0">{{ (localEntries[st.student_id].teacher_note || '').length }}/{{ MAX_TEACHER_NOTE_LENGTH }}</span>
                                                     </div>
                                                 </td>
                                             </tr>
@@ -778,8 +1023,28 @@ onUnmounted(() => window.removeEventListener('beforeunload', handleBeforeUnload)
 
                     <!-- ==================== MOBILE NATIVE STUDENT PROGRESS LIST (< md) ==================== -->
                     <div v-else class="space-y-2">
-                        <div class="flex items-center justify-between text-[11px] text-slate-500 px-0.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 px-0.5">
                             <span class="font-medium tabular-nums">{{ students.length }} siswa · Ketuk nama untuk input nilai</span>
+                            <div class="flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    @click="autoNoteEnabled = !autoNoteEnabled"
+                                    class="h-6 px-2 rounded-md text-[10px] font-semibold border inline-flex items-center gap-1"
+                                    :class="autoNoteEnabled ? 'bg-teal-50 text-[#00796B] border-teal-200/80' : 'bg-slate-100 text-slate-500 border-slate-200'"
+                                >
+                                    <SparklesIcon class="w-3 h-3" />
+                                    <span>Auto {{ autoNoteEnabled ? 'ON' : 'OFF' }}</span>
+                                </button>
+                                <button
+                                    v-if="autoFillEligibleCount > 0"
+                                    type="button"
+                                    @click="autoFillAllGroupNotes"
+                                    class="h-6 px-2 rounded-md text-[10px] font-semibold bg-[#00796B] text-white inline-flex items-center gap-1 active:scale-95 transition-transform"
+                                >
+                                    <ArrowPathIcon class="w-3 h-3" />
+                                    <span>Isi ({{ autoFillEligibleCount }})</span>
+                                </button>
+                            </div>
                         </div>
 
                         <div class="bg-white rounded-2xl border border-slate-200/80 divide-y divide-slate-100 overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
@@ -1041,15 +1306,67 @@ onUnmounted(() => window.removeEventListener('beforeunload', handleBeforeUnload)
                         </div>
                     </div>
 
-                    <div id="q-sheet-sec-catatan" class="scroll-mt-24">
-                        <label class="block text-xs font-semibold text-slate-700 mb-1.5">Catatan Guru Al-Qur'an</label>
+                    <div id="q-sheet-sec-catatan" class="scroll-mt-24 space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-1.5">
+                                <label class="text-xs font-semibold text-slate-700">Catatan Guru Al-Qur'an</label>
+                                <span
+                                    class="px-1.5 py-px rounded text-[10px] font-semibold border"
+                                    :class="(noteModeMap[mobileStudent.student_id] || 'auto') === 'auto'
+                                        ? 'bg-teal-50 text-[#00796B] border-teal-200/80'
+                                        : 'bg-slate-100 text-slate-500 border-slate-200'"
+                                >
+                                    {{ (noteModeMap[mobileStudent.student_id] || 'auto') === 'auto' ? 'Otomatis' : 'Manual' }}
+                                </span>
+                            </div>
+
+                            <div class="flex items-center gap-1.5">
+                                <button
+                                    v-if="mobileStudentProgress.filled > 0 && (noteModeMap[mobileStudent.student_id] || 'auto') === 'auto'"
+                                    type="button"
+                                    @click="cycleNoteVariant(mobileStudent.student_id)"
+                                    class="h-7 px-2.5 rounded-lg border border-slate-200 bg-white text-slate-600 active:bg-slate-50 text-[11px] font-medium inline-flex items-center gap-1"
+                                >
+                                    <ArrowPathIcon class="w-3.5 h-3.5" />
+                                    <span>Ganti Variasi</span>
+                                </button>
+                                <button
+                                    v-else-if="mobileStudentProgress.filled > 0"
+                                    type="button"
+                                    @click="applyAutoNote(mobileStudent.student_id)"
+                                    class="h-7 px-2.5 rounded-lg border border-teal-200 bg-teal-50 text-[#00796B] active:bg-teal-100 text-[11px] font-semibold inline-flex items-center gap-1"
+                                >
+                                    <SparklesIcon class="w-3.5 h-3.5" />
+                                    <span>Pakai Otomatis</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div v-if="mobileStudentAnalysis.stats.total > 0" class="flex flex-wrap items-center gap-1.5">
+                            <span
+                                class="px-2 py-0.5 rounded-md text-[10px] font-semibold border"
+                                :class="profileBadgeClass(mobileStudentAnalysis.profile)"
+                            >
+                                {{ mobileStudentAnalysis.profileLabel }}
+                            </span>
+                            <span class="text-[10px] text-slate-400 tabular-nums">
+                                A:{{ mobileStudentAnalysis.stats.A }} · B:{{ mobileStudentAnalysis.stats.B }} · C:{{ mobileStudentAnalysis.stats.C }} · D:{{ mobileStudentAnalysis.stats.D }}
+                            </span>
+                        </div>
+
                         <textarea
                             v-model="localEntries[mobileStudent.student_id].teacher_note"
-                            rows="3"
-                            maxlength="300"
-                            placeholder="Tulis catatan guru untuk rapor (opsional)..."
+                            @input="onManualNoteInput(mobileStudent.student_id)"
+                            rows="4"
+                            :maxlength="MAX_TEACHER_NOTE_LENGTH"
+                            placeholder="Otomatis terisi mengikuti kombinasi nilai A/B/C/D — ketik manual jika ingin menyesuaikan..."
                             class="w-full rounded-xl border-slate-200 text-sm focus:border-[#00796B] focus:ring-2 focus:ring-[#00796B]/15"
                         />
+
+                        <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                            <span>Berubah otomatis saat nilai diubah. Edit manual kapan saja.</span>
+                            <span class="tabular-nums shrink-0">{{ (localEntries[mobileStudent.student_id].teacher_note || '').length }}/{{ MAX_TEACHER_NOTE_LENGTH }}</span>
+                        </div>
                     </div>
                 </div>
             </div>

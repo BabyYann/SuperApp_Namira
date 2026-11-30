@@ -8,6 +8,7 @@ use App\Modules\Quran\Models\QuranGroup;
 use App\Modules\Quran\Models\QuranRubricItem;
 use App\Modules\Quran\Models\QuranSetting;
 use App\Modules\Quran\Services\QuranAccessService;
+use App\Modules\Quran\Services\QuranAutoNoteService;
 use App\Modules\Quran\Services\QuranSetupService;
 use App\Modules\Yayasan\Models\AcademicYear;
 use Illuminate\Http\Request;
@@ -19,7 +20,8 @@ class QuranAssessmentController extends Controller
 {
     public function __construct(
         private QuranAccessService $access,
-        private QuranSetupService $setup
+        private QuranSetupService $setup,
+        private QuranAutoNoteService $autoNote
     ) {}
 
     public function index(Request $request)
@@ -325,11 +327,13 @@ class QuranAssessmentController extends Controller
             'entries' => 'required|array|min:1',
             'entries.*.student_id' => 'required|integer|exists:students,id',
             'entries.*.grades' => 'nullable|array',
-            'entries.*.teacher_note' => 'nullable|string|max:300',
+            'entries.*.teacher_note' => 'nullable|string|max:500',
+            'entries.*.note_mode' => 'nullable|in:auto,manual',
         ]);
 
         $group = QuranGroup::with([
                 'level:id,name',
+                'activeEnrollments.level:id,name',
                 'activeEnrollments.student.classroom:id,name,level',
             ])
             ->where('unit_id', $unit->id)
@@ -413,6 +417,19 @@ class QuranAssessmentController extends Controller
                     ];
                 }
 
+                $rawNote = trim((string) ($entry['teacher_note'] ?? ''));
+                $noteMode = $entry['note_mode'] ?? null;
+
+                if ($rawNote === '' && $noteMode !== 'manual') {
+                    $studentLevelName = $enrollment->level?->name ?? $group->level?->name ?? '';
+                    $rawNote = $this->autoNote->generate($structuredScores, [
+                        'student_id' => $studentId,
+                        'level_id' => $studentLevelId,
+                        'level_name' => $studentLevelName,
+                        'semester' => $validated['semester'],
+                    ]);
+                }
+
                 QuranAssessment::updateOrCreate(
                     [
                         'unit_id' => $group->unit_id,
@@ -425,7 +442,7 @@ class QuranAssessmentController extends Controller
                         'group_id' => $group->id,
                         'teacher_id' => $group->teacher_id,
                         'scores' => $structuredScores,
-                        'teacher_note' => trim((string) ($entry['teacher_note'] ?? '')) ?: null,
+                        'teacher_note' => $rawNote !== '' ? $rawNote : null,
                         'updated_by' => $user->id,
                     ]
                 );
