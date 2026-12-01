@@ -32,7 +32,9 @@ import {
     KeyIcon,
     ClipboardDocumentCheckIcon,
     ClipboardIcon,
-    LinkIcon
+    LinkIcon,
+    ArrowRightOnRectangleIcon,
+    ArrowUturnLeftIcon
 } from '@heroicons/vue/24/outline';
 
 const props = defineProps({
@@ -75,6 +77,17 @@ const props = defineProps({
     isTkKb: {
         type: Boolean,
         default: false,
+    },
+    withdrawalReasonPresets: {
+        type: Array,
+        default: () => [
+            'Diterima di sekolah lain',
+            'Pindah domisili / luar kota',
+            'Pertimbangan keluarga',
+            'Pertimbangan biaya pendidikan',
+            'Menunda masuk sekolah (tahun ajaran berikutnya)',
+            'Lainnya',
+        ],
     },
 });
 
@@ -511,6 +524,57 @@ watch([academicYear, category, status], () => {
     applyFilters();
 });
 
+// Quick Withdraw / Restore Applicant
+const showWithdrawModal = ref(false);
+const withdrawTargetApp = ref(null);
+const withdrawPreset = ref('Diterima di sekolah lain');
+const withdrawCustomReason = ref('');
+const withdrawForm = useForm({
+    withdrawal_reason: 'Diterima di sekolah lain',
+    withdrawal_notes: '',
+});
+
+const canWithdrawApp = (app) => !['enrolled', 'withdrawn', 'cancelled'].includes(app?.status);
+
+const openWithdrawModal = (app) => {
+    withdrawTargetApp.value = app;
+    withdrawPreset.value = props.withdrawalReasonPresets?.[0] || 'Diterima di sekolah lain';
+    withdrawCustomReason.value = '';
+    withdrawForm.withdrawal_reason = withdrawPreset.value;
+    withdrawForm.withdrawal_notes = '';
+    withdrawForm.clearErrors();
+    showWithdrawModal.value = true;
+};
+
+const submitWithdraw = () => {
+    if (!withdrawTargetApp.value) return;
+    const resolvedReason = withdrawPreset.value === 'Lainnya'
+        ? withdrawCustomReason.value.trim()
+        : withdrawPreset.value;
+
+    if (!resolvedReason) {
+        withdrawForm.setError('withdrawal_reason', 'Mohon tuliskan alasan mengundurkan diri.');
+        return;
+    }
+
+    withdrawForm.withdrawal_reason = resolvedReason;
+    withdrawForm.post(route('spmb.admin.withdraw', withdrawTargetApp.value.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+            showWithdrawModal.value = false;
+            withdrawTargetApp.value = null;
+        },
+    });
+};
+
+const quickRestore = (app) => {
+    if (confirm(`Aktifkan kembali pendaftaran ${app.full_name} (${app.registration_number}) ke status sebelumnya?`)) {
+        router.post(route('spmb.admin.restore', app.id), {}, {
+            preserveScroll: true,
+        });
+    }
+};
+
 const getStatusBadgeClass = (s) => {
     return {
         'submitted': 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300 dark:border-amber-700',
@@ -523,6 +587,8 @@ const getStatusBadgeClass = (s) => {
         'partial_paid': 'bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border-teal-300 dark:border-teal-700',
         'fully_paid': 'bg-green-100 text-green-800 dark:bg-green-950/60 dark:text-green-300 border-green-300 dark:border-green-700',
         'enrolled': 'bg-emerald-200 text-emerald-900 dark:bg-emerald-900/80 dark:text-emerald-200 border-emerald-400 font-bold',
+        'withdrawn': 'bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border-orange-300 dark:border-orange-700',
+        'cancelled': 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-300 dark:border-slate-700',
     }[s] || 'bg-slate-100 text-slate-800 border-slate-300';
 };
 </script>
@@ -768,8 +834,8 @@ const getStatusBadgeClass = (s) => {
                 </button>
             </div>
 
-            <!-- 📱 MOBILE ULTRA-COMPACT STATS STRIP (6 Kolom Klik-Filter dalam 1 Baris, md:hidden) -->
-            <div class="grid md:hidden grid-cols-6 gap-1 bg-white dark:bg-slate-900 p-1.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs text-center">
+            <!-- MOBILE ULTRA-COMPACT STATS STRIP (7 Kolom Klik-Filter dalam 1 Baris, md:hidden) -->
+            <div class="grid md:hidden grid-cols-7 gap-1 bg-white dark:bg-slate-900 p-1.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs text-center">
                 <button 
                     type="button"
                     @click="category = 'all'; status = 'all'"
@@ -777,7 +843,7 @@ const getStatusBadgeClass = (s) => {
                     :class="category === 'all' && status === 'all' ? 'bg-slate-900 text-white' : 'hover:bg-slate-50 text-slate-700'"
                 >
                     <span class="text-xs font-black block leading-none">{{ stats.total }}</span>
-                    <span class="text-[8px] font-bold uppercase tracking-tighter block mt-0.5 opacity-80">Total</span>
+                    <span class="text-[8px] font-bold uppercase tracking-tighter block mt-0.5 opacity-80">Aktif</span>
                 </button>
 
                 <button 
@@ -827,16 +893,34 @@ const getStatusBadgeClass = (s) => {
                     :class="status === 'enrolled' ? 'bg-emerald-700 text-white' : 'hover:bg-emerald-50 text-emerald-700'"
                 >
                     <span class="text-xs font-black block leading-none">{{ stats.enrolled }}</span>
-                    <span class="text-[8px] font-bold uppercase tracking-tighter block mt-0.5">Aktif</span>
+                    <span class="text-[8px] font-bold uppercase tracking-tighter block mt-0.5">Siswa</span>
+                </button>
+
+                <button
+                    type="button"
+                    @click="status = status === 'withdrawn' ? 'all' : 'withdrawn'"
+                    class="py-1 px-0.5 rounded-lg transition"
+                    :class="status === 'withdrawn' ? 'bg-orange-600 text-white' : 'hover:bg-orange-50 text-orange-700'"
+                >
+                    <span class="text-xs font-black block leading-none">{{ stats.withdrawn || 0 }}</span>
+                    <span class="text-[8px] font-bold uppercase tracking-tighter block mt-0.5">Mundur</span>
                 </button>
             </div>
 
-            <!-- 🖥️ DESKTOP Stats Bar (hidden md:grid) -->
-            <div class="hidden md:grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                <div class="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-                    <span class="text-[11px] font-semibold text-slate-500 block uppercase">Total Pendaftar</span>
+            <!-- DESKTOP Stats Bar (hidden md:grid) -->
+            <div class="hidden md:grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+                <button
+                    type="button"
+                    @click="category = 'all'; status = 'all'"
+                    class="text-left bg-white dark:bg-slate-900 p-4 rounded-2xl border shadow-sm transition hover:border-slate-400"
+                    :class="category === 'all' && status === 'all' ? 'border-slate-900 dark:border-white ring-1 ring-slate-900/10' : 'border-slate-200 dark:border-slate-800'"
+                >
+                    <span class="text-[11px] font-semibold text-slate-500 block uppercase">Pendaftar Aktif</span>
                     <span class="text-2xl font-black text-slate-900 dark:text-white block mt-1">{{ stats.total }}</span>
-                </div>
+                    <span v-if="stats.quota > 0" class="text-[10px] font-semibold text-slate-400 block mt-0.5">
+                        Kuota {{ stats.total }}/{{ stats.quota }} (Sisa {{ stats.remaining_quota }})
+                    </span>
+                </button>
 
                 <div class="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
                     <span class="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 block uppercase">{{ isSmp ? 'Alumni SD Namira' : 'Alumni TK Namira' }}</span>
@@ -862,6 +946,19 @@ const getStatusBadgeClass = (s) => {
                     <span class="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 block uppercase">Resmi Siswa Aktif</span>
                     <span class="text-2xl font-black text-emerald-700 dark:text-emerald-300 block mt-1">{{ stats.enrolled }}</span>
                 </div>
+
+                <button
+                    type="button"
+                    @click="status = status === 'withdrawn' ? 'all' : 'withdrawn'"
+                    class="text-left bg-white dark:bg-slate-900 p-4 rounded-2xl border shadow-sm transition hover:border-orange-400"
+                    :class="status === 'withdrawn' ? 'border-orange-500 ring-1 ring-orange-500/20 bg-orange-50/40 dark:bg-orange-950/20' : 'border-orange-200/80 dark:border-orange-900/60'"
+                >
+                    <span class="text-[11px] font-semibold text-orange-600 dark:text-orange-400 block uppercase">Mengundurkan Diri</span>
+                    <span class="text-2xl font-black text-orange-700 dark:text-orange-300 block mt-1">{{ stats.withdrawn || 0 }}</span>
+                    <span class="text-[10px] font-semibold text-orange-600/80 dark:text-orange-400/80 block mt-0.5">
+                        Klik untuk filter arsip
+                    </span>
+                </button>
             </div>
 
             <!-- Filters & Search Toolbar (Compact di Mobile, Normal di Desktop) -->
@@ -877,6 +974,9 @@ const getStatusBadgeClass = (s) => {
                         <p class="text-[11px] text-purple-800/80 dark:text-purple-300/80 mt-0.5">
                             Sudah Daftar Online: <strong class="text-emerald-700 dark:text-emerald-400">{{ indenMasterStats.registered }} anak</strong> &bull;
                             Belum Daftar / Bayar: <strong class="text-rose-600 dark:text-rose-400">{{ indenMasterStats.unregistered }} anak</strong>
+                            <template v-if="indenMasterStats.withdrawn > 0">
+                                &bull; Mengundurkan Diri: <strong class="text-orange-700 dark:text-orange-400">{{ indenMasterStats.withdrawn }} anak</strong>
+                            </template>
                         </p>
                     </div>
                 </div>
@@ -939,6 +1039,7 @@ const getStatusBadgeClass = (s) => {
                         <option v-if="!isFullPaymentOnly" value="partial_paid">Termin {{ dpPercentage }}%</option>
                         <option value="fully_paid">Lunas 100%</option>
                         <option value="enrolled">Resmi Siswa</option>
+                        <option value="withdrawn">Mengundurkan Diri</option>
                     </select>
                 </div>
             </div>
@@ -948,7 +1049,10 @@ const getStatusBadgeClass = (s) => {
                 <div 
                     v-for="app in applicants.data" 
                     :key="`mobile-${app.id}`"
-                    class="bg-white dark:bg-slate-900 rounded-xl p-2.5 border border-slate-200/90 dark:border-slate-800 shadow-2xs space-y-1.5"
+                    class="rounded-xl p-2.5 border shadow-2xs space-y-1.5"
+                    :class="app.status === 'withdrawn'
+                        ? 'bg-orange-50/40 dark:bg-orange-950/15 border-orange-200 dark:border-orange-900/60 opacity-90'
+                        : 'bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-800'"
                 >
                     <!-- Baris 1: Avatar Kecil + Identitas Ringkas + Status Badge -->
                     <div class="flex items-start justify-between gap-2">
@@ -1011,7 +1115,10 @@ const getStatusBadgeClass = (s) => {
                                 <span class="font-mono font-normal text-slate-400">• {{ app.parent_phone }}</span>
                             </p>
                             <p class="text-[9px] text-slate-400 truncate mt-0.5">
-                                <template v-if="app.observation_date">
+                                <template v-if="app.status === 'withdrawn'">
+                                    <span class="text-orange-700 dark:text-orange-400 font-semibold">Alasan: {{ app.withdrawal_reason || 'Mengundurkan diri' }}</span>
+                                </template>
+                                <template v-else-if="app.observation_date">
                                     Obs: <span class="text-slate-600 font-semibold">{{ formatScheduleDate(app.observation_date) }}</span>
                                     <template v-if="app.psychotest_date"> • Psi: <span class="text-amber-600 font-semibold">{{ formatScheduleDate(app.psychotest_date) }}</span></template>
                                 </template>
@@ -1077,6 +1184,26 @@ const getStatusBadgeClass = (s) => {
                                 <ArrowDownTrayIcon class="w-3.5 h-3.5" />
                             </a>
 
+                            <!-- Tandai Mundur / Aktifkan Kembali -->
+                            <button
+                                v-if="canWithdrawApp(app)"
+                                @click="openWithdrawModal(app)"
+                                type="button"
+                                title="Tandai Mengundurkan Diri"
+                                class="w-7 h-7 rounded-lg bg-orange-50 text-orange-700 border border-orange-200 flex items-center justify-center"
+                            >
+                                <ArrowRightOnRectangleIcon class="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                                v-else-if="app.status === 'withdrawn'"
+                                @click="quickRestore(app)"
+                                type="button"
+                                title="Aktifkan Kembali"
+                                class="w-7 h-7 rounded-lg bg-emerald-600 text-white border border-emerald-700 flex items-center justify-center"
+                            >
+                                <ArrowUturnLeftIcon class="w-3.5 h-3.5" />
+                            </button>
+
                             <!-- Hapus -->
                             <button 
                                 v-if="canDelete"
@@ -1119,7 +1246,10 @@ const getStatusBadgeClass = (s) => {
                             <tr 
                                 v-for="app in applicants.data" 
                                 :key="app.id"
-                                class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition"
+                                class="transition"
+                                :class="app.status === 'withdrawn'
+                                    ? 'bg-orange-50/35 dark:bg-orange-950/15 hover:bg-orange-50/60 dark:hover:bg-orange-950/25'
+                                    : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'"
                             >
                                 <!-- Siswa -->
                                 <td class="py-3.5 px-4">
@@ -1197,6 +1327,13 @@ const getStatusBadgeClass = (s) => {
                                         :class="getStatusBadgeClass(app.status)"
                                     >
                                         {{ app.status_label }}
+                                    </span>
+                                    <span
+                                        v-if="app.status === 'withdrawn' && app.withdrawal_reason"
+                                        class="block text-[10px] text-orange-700 dark:text-orange-400 mt-1 max-w-[180px] truncate"
+                                        :title="app.withdrawal_reason"
+                                    >
+                                        {{ app.withdrawal_reason }}
                                     </span>
                                 </td>
 
@@ -1291,6 +1428,26 @@ const getStatusBadgeClass = (s) => {
                                             <AcademicCapIcon class="w-4 h-4" />
                                         </span>
 
+                                        <!-- 5b. Tandai Mengundurkan Diri / Aktifkan Kembali -->
+                                        <button
+                                            v-if="canWithdrawApp(app)"
+                                            @click="openWithdrawModal(app)"
+                                            type="button"
+                                            title="Tandai Pendaftar Mengundurkan Diri (Bebaskan Kuota)"
+                                            class="w-8.5 h-8.5 rounded-xl bg-orange-50 dark:bg-orange-950/60 hover:bg-orange-100 dark:hover:bg-orange-900/50 text-orange-700 dark:text-orange-400 border border-orange-200 dark:border-orange-800 flex items-center justify-center transition shadow-xs"
+                                        >
+                                            <ArrowRightOnRectangleIcon class="w-4 h-4" />
+                                        </button>
+                                        <button
+                                            v-else-if="app.status === 'withdrawn'"
+                                            @click="quickRestore(app)"
+                                            type="button"
+                                            title="Aktifkan Kembali Pendaftar Ini"
+                                            class="w-8.5 h-8.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center transition shadow-xs"
+                                        >
+                                            <ArrowUturnLeftIcon class="w-4 h-4" />
+                                        </button>
+
                                         <!-- 6. Hapus Data Calon Siswa (Super Admin & Admin) -->
                                         <button 
                                             v-if="canDelete"
@@ -1350,7 +1507,7 @@ const getStatusBadgeClass = (s) => {
                                 <span v-else class="text-slate-400 italic">Belum ada</span>
 
                                 <button 
-                                    v-if="!activeProofApplicant.registration_payment_verified_at"
+                                    v-if="!activeProofApplicant.registration_payment_verified_at && !['withdrawn', 'cancelled'].includes(activeProofApplicant.status)"
                                     type="button"
                                     @click="quickVerifyQris(activeProofApplicant)"
                                     class="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold shadow-xs"
@@ -2006,6 +2163,88 @@ const getStatusBadgeClass = (s) => {
                             </div>
                         </div>
                     </div>
+                </div>
+            </div>
+
+            <!-- ================= MODAL QUICK: TANDAI MENGUNDURKAN DIRI ================= -->
+            <div v-if="showWithdrawModal && withdrawTargetApp" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+                <div class="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <h3 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                                <ArrowRightOnRectangleIcon class="w-5 h-5 text-orange-600" />
+                                <span>Tandai Mengundurkan Diri</span>
+                            </h3>
+                            <p class="text-[11px] text-slate-500 mt-0.5">
+                                {{ withdrawTargetApp.full_name }} &bull; <span class="font-mono">{{ withdrawTargetApp.registration_number }}</span>
+                            </p>
+                        </div>
+                        <button type="button" @click="showWithdrawModal = false" class="p-1 rounded-lg text-slate-400 hover:text-slate-700">
+                            <XMarkIcon class="w-5 h-5" />
+                        </button>
+                    </div>
+
+                    <div class="p-3.5 rounded-xl bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800 text-[11px] text-orange-900 dark:text-orange-200 space-y-1 leading-relaxed">
+                        <ul class="list-disc pl-4 space-y-0.5">
+                            <li>Kuota aktif SPMB akan otomatis kembali tersedia.</li>
+                            <li>Biaya pendaftaran yang sudah dibayar tercatat <strong>hangus (non-refundable)</strong> dan bukti bayar tetap tersimpan sebagai arsip.</li>
+                            <li>Dapat diaktifkan kembali sewaktu-waktu jika terjadi kekeliruan.</li>
+                        </ul>
+                    </div>
+
+                    <form @submit.prevent="submitWithdraw" class="space-y-3 text-xs">
+                        <div>
+                            <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Alasan Mengundurkan Diri</label>
+                            <select
+                                v-model="withdrawPreset"
+                                class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:ring-orange-500 focus:border-orange-500"
+                            >
+                                <option v-for="reason in withdrawalReasonPresets" :key="reason" :value="reason">
+                                    {{ reason }}
+                                </option>
+                            </select>
+                        </div>
+
+                        <div v-if="withdrawPreset === 'Lainnya'">
+                            <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Tuliskan Alasan Lainnya</label>
+                            <input
+                                v-model="withdrawCustomReason"
+                                type="text"
+                                required
+                                maxlength="150"
+                                placeholder="Contoh: Memilih sekolah lain"
+                                class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:ring-orange-500 focus:border-orange-500"
+                            >
+                        </div>
+
+                        <p v-if="withdrawForm.errors.withdrawal_reason" class="text-rose-600 text-[11px]">
+                            {{ withdrawForm.errors.withdrawal_reason }}
+                        </p>
+
+                        <div>
+                            <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Catatan Panitia (Opsional)</label>
+                            <textarea
+                                v-model="withdrawForm.withdrawal_notes"
+                                rows="3"
+                                maxlength="1000"
+                                placeholder="Contoh: Orang tua mengonfirmasi via WhatsApp sudah diterima di sekolah lain"
+                                class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:ring-orange-500 focus:border-orange-500"
+                            ></textarea>
+                        </div>
+
+                        <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                            <button type="button" @click="showWithdrawModal = false" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-700">
+                                Batal
+                            </button>
+                            <button
+                                type="submit"
+                                :disabled="withdrawForm.processing"
+                                class="px-5 py-2 rounded-xl bg-orange-600 text-white text-xs font-bold hover:bg-orange-500 disabled:opacity-50 shadow"
+                            >
+                                {{ withdrawForm.processing ? 'Menyimpan...' : 'Simpan Status Mundur' }}
+                            </button>
+                        </div>
+                    </form>
                 </div>
             </div>
 

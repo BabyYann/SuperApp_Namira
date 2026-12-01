@@ -15,6 +15,29 @@ class SpmbApplicant extends Model
 
     protected $table = 'spmb_applicants';
 
+    public const INACTIVE_STATUSES = ['cancelled', 'withdrawn'];
+
+    public const WITHDRAWABLE_STATUSES = [
+        'submitted',
+        'verified',
+        'scheduled',
+        'evaluated',
+        'accepted',
+        'reserve',
+        'rejected',
+        'partial_paid',
+        'fully_paid',
+    ];
+
+    public const WITHDRAWAL_REASON_PRESETS = [
+        'Diterima di sekolah lain',
+        'Pindah domisili / luar kota',
+        'Pertimbangan keluarga',
+        'Pertimbangan biaya pendidikan',
+        'Menunda masuk sekolah (tahun ajaran berikutnya)',
+        'Lainnya',
+    ];
+
     protected $fillable = [
         'registration_number',
         'unit_id',
@@ -22,6 +45,7 @@ class SpmbApplicant extends Model
         'user_id',
         'category',
         'status',
+        'status_before_withdrawal',
         'full_name',
         'nickname',
         'gender',
@@ -93,6 +117,12 @@ class SpmbApplicant extends Model
         'enrolled_student_id',
         'enrolled_at',
         'enrolled_by',
+        'withdrawn_at',
+        'withdrawn_by',
+        'withdrawal_reason',
+        'withdrawal_notes',
+        'restored_at',
+        'restored_by',
     ];
 
     protected $casts = [
@@ -111,6 +141,8 @@ class SpmbApplicant extends Model
         'admission_payment_verified_at' => 'datetime',
         'settlement_payment_verified_at' => 'datetime',
         'enrolled_at' => 'datetime',
+        'withdrawn_at' => 'datetime',
+        'restored_at' => 'datetime',
         'total_admission_fee' => 'decimal:2',
         'min_down_payment' => 'decimal:2',
         'paid_admission_amount' => 'decimal:2',
@@ -168,6 +200,36 @@ class SpmbApplicant extends Model
     public function settlementPaymentVerifier()
     {
         return $this->belongsTo(User::class, 'settlement_payment_verified_by');
+    }
+
+    public function withdrawnBy()
+    {
+        return $this->belongsTo(User::class, 'withdrawn_by');
+    }
+
+    public function restoredBy()
+    {
+        return $this->belongsTo(User::class, 'restored_by');
+    }
+
+    public function scopeActive($query)
+    {
+        return $query->whereNotIn('status', self::INACTIVE_STATUSES);
+    }
+
+    public function isWithdrawn(): bool
+    {
+        return $this->status === 'withdrawn';
+    }
+
+    public function isInactive(): bool
+    {
+        return in_array($this->status, self::INACTIVE_STATUSES, true);
+    }
+
+    public function canBeWithdrawn(): bool
+    {
+        return in_array($this->status, self::WITHDRAWABLE_STATUSES, true);
     }
 
     // Accessor URLs
@@ -232,6 +294,7 @@ class SpmbApplicant extends Model
             'partial_paid' => 'Daftar Ulang Termin 1 (60%)',
             'fully_paid' => 'Lunas Daftar Ulang (100%)',
             'enrolled' => 'Resmi Menjadi Siswa',
+            'withdrawn' => 'Mengundurkan Diri',
             'cancelled' => 'Dibatalkan',
             default => ucfirst($this->status),
         };

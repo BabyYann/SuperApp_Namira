@@ -8,10 +8,13 @@ use App\Modules\SPMB\Models\SpmbApplicant;
 use App\Modules\SPMB\Models\SpmbSetting;
 use App\Modules\Yayasan\Models\Unit;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 
 class SpmbService
 {
@@ -439,6 +442,134 @@ class SpmbService
 
             return $student;
         });
+    }
+
+    /**
+     * Mark an in-process applicant as withdrawn ("Mengundurkan Diri").
+     * Frees active quota while preserving all payment proofs & verification history as non-refundable archive.
+     */
+    public function withdrawApplicant(
+        SpmbApplicant $applicant,
+        User $actor,
+        string $reason,
+        ?string $notes = null
+    ): SpmbApplicant {
+        if ($applicant->status === 'enrolled') {
+            throw new InvalidArgumentException('Calon siswa ini sudah resmi menjadi Siswa Aktif. Silakan proses melalui menu mutasi/keluar siswa di modul Akademik.');
+        }
+
+        if (! $applicant->canBeWithdrawn()) {
+            throw new InvalidArgumentException('Status pendaftar saat ini tidak dapat ditandai mengundurkan diri.');
+        }
+
+        $cleanReason = trim($reason);
+        if ($cleanReason === '') {
+            throw new InvalidArgumentException('Alasan mengundurkan diri wajib diisi.');
+        }
+
+        $cleanNotes = $notes !== null && trim($notes) !== '' ? trim($notes) : null;
+
+        $updateData = [
+            'status' => 'withdrawn',
+        ];
+
+        if (Schema::hasColumn('spmb_applicants', 'status_before_withdrawal')) {
+            $updateData['status_before_withdrawal'] = $applicant->status;
+        }
+        if (Schema::hasColumn('spmb_applicants', 'withdrawn_at')) {
+            $updateData['withdrawn_at'] = now();
+        }
+        if (Schema::hasColumn('spmb_applicants', 'withdrawn_by')) {
+            $updateData['withdrawn_by'] = $actor->id;
+        }
+        if (Schema::hasColumn('spmb_applicants', 'withdrawal_reason')) {
+            $updateData['withdrawal_reason'] = $cleanReason;
+        }
+        if (Schema::hasColumn('spmb_applicants', 'withdrawal_notes')) {
+            $updateData['withdrawal_notes'] = $cleanNotes;
+        }
+
+        $applicant->update($updateData);
+        Cache::forget('spmb_sd_inden_synced_' . $applicant->unit_id);
+
+        return $applicant->fresh();
+    }
+
+    /**
+     * Restore a previously withdrawn applicant back to their prior SPMB status.
+     */
+    public function restoreWithdrawnApplicant(SpmbApplicant $applicant, User $actor): SpmbApplicant
+    {
+        if (! $applicant->isWithdrawn()) {
+            throw new InvalidArgumentException('Hanya pendaftar berstatus Mengundurkan Diri yang dapat diaktifkan kembali.');
+        }
+
+        $cleanPhone = $this->normalizePhone($applicant->parent_phone);
+        $normalizedName = strtolower(trim(preg_replace('/\s+/', ' ', (string) $applicant->full_name)));
+
+        $activeDuplicate = SpmbApplicant::where('unit_id', $applicant->unit_id)
+            ->where('id', '!=', $applicant->id)
+            ->where('parent_phone', $cleanPhone)
+            ->active()
+            ->when($applicant->academic_year, fn ($q) => $q->where('academic_year', $applicant->academic_year))
+            ->get()
+            ->first(function (SpmbApplicant $other) use ($normalizedName) {
+                $otherName = strtolower(trim(preg_replace('/\s+/', ' ', (string) $other->full_name)));
+
+                return $otherName === $normalizedName;
+            });
+
+        if ($activeDuplicate) {
+            throw new InvalidArgumentException("Tidak dapat mengaktifkan kembali karena Ananda {$activeDuplicate->full_name} sudah memiliki pendaftaran aktif lain ({$activeDuplicate->registration_number}).");
+        }
+
+        $priorStatus = $applicant->status_before_withdrawal;
+        if (! in_array($priorStatus, SpmbApplicant::WITHDRAWABLE_STATUSES, true)) {
+            if ($applicant->admission_payment_status === 'paid') {
+                $priorStatus = 'fully_paid';
+            } elseif ($applicant->admission_payment_status === 'partial') {
+                $priorStatus = 'partial_paid';
+            } elseif (in_array($applicant->evaluation_result, ['accepted', 'reserve', 'rejected'], true)) {
+                $priorStatus = $applicant->evaluation_result;
+            } elseif ($applicant->scheduled_at || $applicant->observation_date) {
+                $priorStatus = 'scheduled';
+            } elseif ($applicant->registration_payment_verified_at) {
+                $priorStatus = 'verified';
+            } else {
+                $priorStatus = 'submitted';
+            }
+        }
+
+        $updateData = [
+            'status' => $priorStatus,
+        ];
+
+        if (Schema::hasColumn('spmb_applicants', 'status_before_withdrawal')) {
+            $updateData['status_before_withdrawal'] = null;
+        }
+        if (Schema::hasColumn('spmb_applicants', 'withdrawn_at')) {
+            $updateData['withdrawn_at'] = null;
+        }
+        if (Schema::hasColumn('spmb_applicants', 'withdrawn_by')) {
+            $updateData['withdrawn_by'] = null;
+        }
+        if (Schema::hasColumn('spmb_applicants', 'withdrawal_reason')) {
+            $updateData['withdrawal_reason'] = null;
+        }
+        if (Schema::hasColumn('spmb_applicants', 'withdrawal_notes')) {
+            $updateData['withdrawal_notes'] = null;
+        }
+        if (Schema::hasColumn('spmb_applicants', 'restored_at')) {
+            $updateData['restored_at'] = now();
+        }
+        if (Schema::hasColumn('spmb_applicants', 'restored_by')) {
+            $updateData['restored_by'] = $actor->id;
+        }
+
+        $applicant->update($updateData);
+        Cache::forget('spmb_sd_inden_synced_' . $applicant->unit_id);
+
+        return $applicant->fresh();
     }
 
     /**

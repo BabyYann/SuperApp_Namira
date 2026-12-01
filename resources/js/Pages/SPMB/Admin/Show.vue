@@ -24,7 +24,9 @@ import {
     TrashIcon,
     PencilSquareIcon,
     KeyIcon,
-    XMarkIcon
+    XMarkIcon,
+    ArrowRightOnRectangleIcon,
+    ArrowUturnLeftIcon
 } from '@heroicons/vue/24/outline';
 
 const props = defineProps({
@@ -49,6 +51,21 @@ const props = defineProps({
     sdKraksaanFeeGuide: {
         type: Object,
         default: null,
+    },
+    withdrawalReasonPresets: {
+        type: Array,
+        default: () => [
+            'Diterima di sekolah lain',
+            'Pindah domisili / luar kota',
+            'Pertimbangan keluarga',
+            'Pertimbangan biaya pendidikan',
+            'Menunda masuk sekolah (tahun ajaran berikutnya)',
+            'Lainnya',
+        ],
+    },
+    canWithdraw: {
+        type: Boolean,
+        default: false,
     },
 });
 
@@ -86,6 +103,53 @@ const showPaymentModal = ref(false);
 const showEditBiodataModal = ref(false);
 const showResetPasswordModal = ref(false);
 const showEnrollModal = ref(false);
+const showWithdrawModal = ref(false);
+
+const isWithdrawn = computed(() => props.applicant?.status === 'withdrawn');
+const isInactive = computed(() => ['withdrawn', 'cancelled'].includes(props.applicant?.status));
+
+const withdrawPreset = ref('Diterima di sekolah lain');
+const withdrawCustomReason = ref('');
+const withdrawForm = useForm({
+    withdrawal_reason: 'Diterima di sekolah lain',
+    withdrawal_notes: '',
+});
+
+const openWithdrawModal = () => {
+    withdrawPreset.value = props.withdrawalReasonPresets?.[0] || 'Diterima di sekolah lain';
+    withdrawCustomReason.value = '';
+    withdrawForm.withdrawal_reason = withdrawPreset.value;
+    withdrawForm.withdrawal_notes = '';
+    withdrawForm.clearErrors();
+    showWithdrawModal.value = true;
+};
+
+const submitWithdraw = () => {
+    const resolvedReason = withdrawPreset.value === 'Lainnya'
+        ? withdrawCustomReason.value.trim()
+        : withdrawPreset.value;
+
+    if (!resolvedReason) {
+        withdrawForm.setError('withdrawal_reason', 'Mohon tuliskan alasan mengundurkan diri.');
+        return;
+    }
+
+    withdrawForm.withdrawal_reason = resolvedReason;
+    withdrawForm.post(route('spmb.admin.withdraw', props.applicant.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+            showWithdrawModal.value = false;
+        },
+    });
+};
+
+const restoreApplicant = () => {
+    if (confirm(`Aktifkan kembali pendaftaran ${props.applicant.full_name} (${props.applicant.registration_number}) ke status sebelumnya?`)) {
+        router.post(route('spmb.admin.restore', props.applicant.id), {}, {
+            preserveScroll: true,
+        });
+    }
+};
 
 const enrollForm = useForm({
     classroom_id: '',
@@ -516,63 +580,88 @@ const formatRupiah = (amount) => {
 
                 <!-- Action Toolbar for Panitia -->
                 <div class="flex flex-wrap items-center gap-2">
-                    <!-- 1. Tombol Verifikasi QRIS -->
-                    <button 
-                        v-if="!applicant.registration_payment_verified_at"
-                        @click="verifyQrisPayment"
-                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow"
+                    <!-- 0. Tombol Aktifkan Kembali (Jika Berstatus Mengundurkan Diri) -->
+                    <button
+                        v-if="isWithdrawn"
+                        @click="restoreApplicant"
+                        type="button"
+                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow transition"
                     >
-                        <CheckCircleIcon class="w-4 h-4" />
-                        <span>Verifikasi QRIS Pendaftaran</span>
+                        <ArrowUturnLeftIcon class="w-4 h-4" />
+                        <span>Aktifkan Kembali</span>
                     </button>
 
-                    <!-- 2. Tombol Atur Jadwal -->
-                    <button 
-                        @click="openScheduleModal"
-                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow"
-                    >
-                        <CalendarDaysIcon class="w-4 h-4" />
-                        <span>{{ applicant.observation_date ? 'Ubah Jadwal Seleksi' : 'Atur Jadwal Seleksi' }}</span>
-                    </button>
+                    <template v-if="!isInactive">
+                        <!-- 1. Tombol Verifikasi QRIS -->
+                        <button 
+                            v-if="!applicant.registration_payment_verified_at"
+                            @click="verifyQrisPayment"
+                            class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow"
+                        >
+                            <CheckCircleIcon class="w-4 h-4" />
+                            <span>Verifikasi QRIS Pendaftaran</span>
+                        </button>
 
-                    <!-- 3. Tombol Evaluasi / Hasil -->
-                    <button 
-                        @click="showEvaluationModal = true"
-                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-600 text-white text-xs font-bold shadow-xs transition"
-                    >
-                        <ClipboardDocumentCheckIcon class="w-4 h-4" />
-                        <span>Input Hasil Evaluasi</span>
-                    </button>
+                        <!-- 2. Tombol Atur Jadwal -->
+                        <button 
+                            @click="openScheduleModal"
+                            class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow"
+                        >
+                            <CalendarDaysIcon class="w-4 h-4" />
+                            <span>{{ applicant.observation_date ? 'Ubah Jadwal Seleksi' : 'Atur Jadwal Seleksi' }}</span>
+                        </button>
 
-                    <!-- 4. Tombol Virtual Account -->
-                    <button 
-                        v-if="['accepted', 'partial_paid', 'fully_paid', 'enrolled'].includes(applicant.status)"
-                        @click="openVaModal"
-                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-xs font-bold shadow-xs transition"
-                    >
-                        <CreditCardIcon class="w-4 h-4" />
-                        <span>{{ isSmp ? 'Nomor VA' : 'Nomor VA Bank Jatim' }}</span>
-                    </button>
+                        <!-- 3. Tombol Evaluasi / Hasil -->
+                        <button 
+                            @click="showEvaluationModal = true"
+                            class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-600 text-white text-xs font-bold shadow-xs transition"
+                        >
+                            <ClipboardDocumentCheckIcon class="w-4 h-4" />
+                            <span>Input Hasil Evaluasi</span>
+                        </button>
 
-                    <!-- 5. Tombol Verifikasi Bayar Daftar Ulang -->
-                    <button 
-                        v-if="['accepted', 'partial_paid'].includes(applicant.status)"
-                        @click="openPaymentModal()"
-                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold shadow-xs transition"
-                    >
-                        <CreditCardIcon class="w-4 h-4" />
-                        <span>Verifikasi Daftar Ulang</span>
-                    </button>
+                        <!-- 4. Tombol Virtual Account -->
+                        <button 
+                            v-if="['accepted', 'partial_paid', 'fully_paid', 'enrolled'].includes(applicant.status)"
+                            @click="openVaModal"
+                            class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-600 text-white text-xs font-bold shadow-xs transition"
+                        >
+                            <CreditCardIcon class="w-4 h-4" />
+                            <span>{{ isSmp ? 'Nomor VA' : 'Nomor VA Bank Jatim' }}</span>
+                        </button>
 
-                    <!-- 6. Tombol Konversi Siswa Resmi -->
-                    <button 
-                        v-if="['accepted', 'partial_paid', 'fully_paid'].includes(applicant.status) && applicant.status !== 'enrolled'"
-                        @click="enrollStudent"
-                        class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#064e3b] hover:bg-emerald-800 text-white text-xs font-bold shadow-xs transition"
-                    >
-                        <AcademicCapIcon class="w-4 h-4 text-[#fbbf24]" />
-                        <span>Pindahkan ke Data Siswa Aktif</span>
-                    </button>
+                        <!-- 5. Tombol Verifikasi Bayar Daftar Ulang -->
+                        <button 
+                            v-if="['accepted', 'partial_paid'].includes(applicant.status)"
+                            @click="openPaymentModal()"
+                            class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold shadow-xs transition"
+                        >
+                            <CreditCardIcon class="w-4 h-4" />
+                            <span>Verifikasi Daftar Ulang</span>
+                        </button>
+
+                        <!-- 6. Tombol Konversi Siswa Resmi -->
+                        <button 
+                            v-if="['accepted', 'partial_paid', 'fully_paid'].includes(applicant.status) && applicant.status !== 'enrolled'"
+                            @click="enrollStudent"
+                            class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#064e3b] hover:bg-emerald-800 text-white text-xs font-bold shadow-xs transition"
+                        >
+                            <AcademicCapIcon class="w-4 h-4 text-[#fbbf24]" />
+                            <span>Pindahkan ke Data Siswa Aktif</span>
+                        </button>
+
+                        <!-- 6b. Tombol Tandai Mengundurkan Diri (Selama Masih Dalam Proses) -->
+                        <button
+                            v-if="canWithdraw"
+                            @click="openWithdrawModal"
+                            type="button"
+                            class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange-50 dark:bg-orange-950/50 hover:bg-orange-100 dark:hover:bg-orange-900/60 text-orange-800 dark:text-orange-300 border border-orange-300 dark:border-orange-700 text-xs font-bold shadow-xs transition"
+                            title="Tandai pendaftar mengundurkan diri (bebaskan kuota & simpan arsip pembayaran)"
+                        >
+                            <ArrowRightOnRectangleIcon class="w-4 h-4" />
+                            <span>Tandai Mundur</span>
+                        </button>
+                    </template>
 
                     <!-- 7. Tombol Edit Biodata -->
                     <button 
@@ -606,6 +695,51 @@ const formatRupiah = (amount) => {
                         <span>Hapus Pendaftar</span>
                     </button>
                 </div>
+            </div>
+
+            <!-- Banner Status Mengundurkan Diri -->
+            <div
+                v-if="isWithdrawn"
+                class="bg-orange-50/90 dark:bg-orange-950/30 border border-orange-300 dark:border-orange-800 rounded-3xl p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-start justify-between gap-4"
+            >
+                <div class="flex items-start gap-3.5">
+                    <div class="w-10 h-10 rounded-2xl bg-orange-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                        <ExclamationTriangleIcon class="w-5 h-5" />
+                    </div>
+                    <div class="space-y-1 text-xs">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h3 class="text-sm font-black text-orange-950 dark:text-orange-200">
+                                Status: Mengundurkan Diri (Kuota Aktif Dibebaskan)
+                            </h3>
+                            <span
+                                v-if="applicant.status_before_withdrawal"
+                                class="px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-orange-200 dark:border-orange-800 text-[10px] font-bold text-orange-800 dark:text-orange-300"
+                            >
+                                Status sebelumnya: {{ applicant.status_before_withdrawal }}
+                            </span>
+                        </div>
+                        <p class="text-orange-900 dark:text-orange-200 font-semibold">
+                            Alasan: {{ applicant.withdrawal_reason || '-' }}
+                        </p>
+                        <p v-if="applicant.withdrawal_notes" class="text-orange-800/90 dark:text-orange-300/90 italic">
+                            Catatan Panitia: {{ applicant.withdrawal_notes }}
+                        </p>
+                        <p class="text-[11px] text-orange-800/80 dark:text-orange-300/80">
+                            Dicatat pada <strong>{{ formatIndonesianDate(applicant.withdrawn_at) || '-' }}</strong>
+                            <span v-if="applicant.withdrawn_by?.name"> oleh <strong>{{ applicant.withdrawn_by.name }}</strong></span>.
+                            Biaya pendaftaran yang sudah dibayarkan berstatus <strong>hangus (non-refundable)</strong> dan seluruh bukti bayar tetap tersimpan sebagai arsip keuangan.
+                        </p>
+                    </div>
+                </div>
+
+                <button
+                    type="button"
+                    @click="restoreApplicant"
+                    class="shrink-0 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-xs"
+                >
+                    <ArrowUturnLeftIcon class="w-4 h-4" />
+                    <span>Batalkan Mundur / Aktifkan</span>
+                </button>
             </div>
 
             <!-- Grid 2 Kolom: Detail Biodata & Dokumen -->
@@ -1557,6 +1691,86 @@ const formatRupiah = (amount) => {
                             </button>
                             <button type="submit" :disabled="enrollForm.processing" class="px-5 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-600 shadow">
                                 {{ enrollForm.processing ? 'Memproses...' : 'Resmikan Siswa Aktif' }}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <!-- ================= MODAL 8: TANDAI MENGUNDURKAN DIRI ================= -->
+            <div v-if="showWithdrawModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+                <div class="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
+                    <div class="flex items-center justify-between">
+                        <h3 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                            <ArrowRightOnRectangleIcon class="w-5 h-5 text-orange-600" />
+                            <span>Tandai Mengundurkan Diri</span>
+                        </h3>
+                        <button type="button" @click="showWithdrawModal = false" class="p-1 rounded-lg text-slate-400 hover:text-slate-700">
+                            <XMarkIcon class="w-5 h-5" />
+                        </button>
+                    </div>
+
+                    <div class="p-3.5 rounded-xl bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800 text-[11px] text-orange-900 dark:text-orange-200 space-y-1 leading-relaxed">
+                        <p>
+                            Pendaftar <strong>{{ applicant.full_name }}</strong> (<span class="font-mono">{{ applicant.registration_number }}</span>) akan dipindahkan ke status <strong>Mengundurkan Diri</strong>.
+                        </p>
+                        <ul class="list-disc pl-4 space-y-0.5">
+                            <li>Kuota aktif SPMB akan otomatis kembali tersedia.</li>
+                            <li>Biaya pendaftaran yang sudah dibayar tercatat <strong>hangus (non-refundable)</strong> dan bukti bayar tetap tersimpan sebagai arsip.</li>
+                            <li>Dapat diaktifkan kembali sewaktu-waktu jika terjadi kekeliruan.</li>
+                        </ul>
+                    </div>
+
+                    <form @submit.prevent="submitWithdraw" class="space-y-3 text-xs">
+                        <div>
+                            <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Alasan Mengundurkan Diri</label>
+                            <select
+                                v-model="withdrawPreset"
+                                class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:ring-orange-500 focus:border-orange-500"
+                            >
+                                <option v-for="reason in withdrawalReasonPresets" :key="reason" :value="reason">
+                                    {{ reason }}
+                                </option>
+                            </select>
+                        </div>
+
+                        <div v-if="withdrawPreset === 'Lainnya'">
+                            <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Tuliskan Alasan Lainnya</label>
+                            <input
+                                v-model="withdrawCustomReason"
+                                type="text"
+                                required
+                                maxlength="150"
+                                placeholder="Contoh: Memilih sekolah yang lebih dekat rumah"
+                                class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:ring-orange-500 focus:border-orange-500"
+                            >
+                        </div>
+
+                        <p v-if="withdrawForm.errors.withdrawal_reason" class="text-rose-600 text-[11px]">
+                            {{ withdrawForm.errors.withdrawal_reason }}
+                        </p>
+
+                        <div>
+                            <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Catatan Panitia (Opsional)</label>
+                            <textarea
+                                v-model="withdrawForm.withdrawal_notes"
+                                rows="3"
+                                maxlength="1000"
+                                placeholder="Contoh: Orang tua mengonfirmasi via WhatsApp sudah diterima di SDN ..."
+                                class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:ring-orange-500 focus:border-orange-500"
+                            ></textarea>
+                        </div>
+
+                        <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                            <button type="button" @click="showWithdrawModal = false" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-700">
+                                Batal
+                            </button>
+                            <button
+                                type="submit"
+                                :disabled="withdrawForm.processing"
+                                class="px-5 py-2 rounded-xl bg-orange-600 text-white text-xs font-bold hover:bg-orange-500 disabled:opacity-50 shadow"
+                            >
+                                {{ withdrawForm.processing ? 'Menyimpan...' : 'Simpan Status Mundur' }}
                             </button>
                         </div>
                     </form>

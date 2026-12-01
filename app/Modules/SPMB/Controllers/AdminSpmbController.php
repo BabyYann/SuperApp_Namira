@@ -254,24 +254,26 @@ class AdminSpmbController extends Controller
                 \Illuminate\Support\Facades\Cache::put($syncCacheKey, true, now()->addMinutes(30));
             }
 
-            // O(N) hash maps instead of O(N*M) nested scans
+            // O(N) hash maps instead of O(N*M) nested scans (prioritize active applicants over withdrawn/cancelled)
             $byPhone = [];
             $byName = [];
             foreach ($allSdApplicants as $app) {
+                $appActive = ! $app->isInactive();
                 foreach ([$app->parent_phone, $app->father_phone, $app->mother_phone] as $ph) {
                     $np = $spmbService->normalizePhone($ph);
-                    if ($np !== '' && !isset($byPhone[$np])) {
+                    if ($np !== '' && (! isset($byPhone[$np]) || ($appActive && $byPhone[$np]->isInactive()))) {
                         $byPhone[$np] = $app;
                     }
                 }
                 $nn = strtolower(trim(preg_replace('/\s+/', ' ', (string) $app->full_name)));
-                if ($nn !== '' && !isset($byName[$nn])) {
+                if ($nn !== '' && (! isset($byName[$nn]) || ($appActive && $byName[$nn]->isInactive()))) {
                     $byName[$nn] = $app;
                 }
             }
 
             $masterItems = $spmbService->getSdIndenMasterList();
             $registeredCount = 0;
+            $withdrawnMasterCount = 0;
             foreach ($masterItems as $item) {
                 $normPhone = $spmbService->normalizePhone($item['phone']);
                 $normName = strtolower(trim(preg_replace('/\s+/', ' ', $item['full_name'])));
@@ -279,7 +281,11 @@ class AdminSpmbController extends Controller
                     ? $byPhone[$normPhone]
                     : ($byName[$normName] ?? null);
                 if ($matched) {
-                    $registeredCount++;
+                    if ($matched->isWithdrawn()) {
+                        $withdrawnMasterCount++;
+                    } elseif (! $matched->isInactive()) {
+                        $registeredCount++;
+                    }
                 }
             }
 
@@ -287,7 +293,8 @@ class AdminSpmbController extends Controller
             $indenMasterStats = [
                 'total' => $totalInden,
                 'registered' => $registeredCount,
-                'unregistered' => $totalInden - $registeredCount,
+                'withdrawn' => $withdrawnMasterCount,
+                'unregistered' => max(0, $totalInden - $registeredCount - $withdrawnMasterCount),
             ];
 
             // Build heavy 62KB WhatsApp follow-up master list ONLY when user opens the Inden Master modal
@@ -330,9 +337,10 @@ class AdminSpmbController extends Controller
 
         $this->applyApplicantFilters($query, $request);
 
-        // Compute academic year breakdown counts for this unit
+        // Compute active academic year breakdown counts for this unit (withdrawn/cancelled free up quota)
         $yearCountsRaw = DB::table('spmb_applicants')
             ->where('unit_id', $targetUnit->id)
+            ->whereNotIn('status', SpmbApplicant::INACTIVE_STATUSES)
             ->selectRaw("COALESCE(academic_year, ?) as ay, COUNT(*) as cnt", [$primaryAcademicYear])
             ->groupBy('ay')
             ->pluck('cnt', 'ay')
@@ -368,18 +376,24 @@ class AdminSpmbController extends Controller
 
         $statRow = $statsBase
             ->selectRaw("
-                COUNT(*) as total,
-                SUM(CASE WHEN category IN ('internal_tk', 'internal_sd', 'internal_kb', 'internal') THEN 1 ELSE 0 END) as internal_cnt,
-                SUM(CASE WHEN category IN ('eksternal_umum', 'external_umum', 'external') THEN 1 ELSE 0 END) as external_cnt,
+                COUNT(*) as total_all,
+                SUM(CASE WHEN status NOT IN ('cancelled', 'withdrawn') THEN 1 ELSE 0 END) as active_total,
+                SUM(CASE WHEN status NOT IN ('cancelled', 'withdrawn') AND category IN ('internal_tk', 'internal_sd', 'internal_kb', 'internal') THEN 1 ELSE 0 END) as internal_cnt,
+                SUM(CASE WHEN status NOT IN ('cancelled', 'withdrawn') AND category IN ('eksternal_umum', 'external_umum', 'external') THEN 1 ELSE 0 END) as external_cnt,
                 SUM(CASE WHEN status = 'submitted' THEN 1 ELSE 0 END) as submitted_cnt,
                 SUM(CASE WHEN status IN ('verified', 'scheduled') THEN 1 ELSE 0 END) as verified_cnt,
                 SUM(CASE WHEN status IN ('accepted', 'partial_paid', 'fully_paid', 'enrolled') THEN 1 ELSE 0 END) as accepted_cnt,
-                SUM(CASE WHEN status = 'enrolled' THEN 1 ELSE 0 END) as enrolled_cnt
+                SUM(CASE WHEN status = 'enrolled' THEN 1 ELSE 0 END) as enrolled_cnt,
+                SUM(CASE WHEN status = 'withdrawn' THEN 1 ELSE 0 END) as withdrawn_cnt
             ")
             ->first();
 
+        $activeTotal = (int) ($statRow->active_total ?? 0);
+        $unitQuota = (int) ($unitSetting?->quota ?? 0);
+
         $stats = [
-            'total' => (int) ($statRow->total ?? 0),
+            'total' => $activeTotal,
+            'total_all' => (int) ($statRow->total_all ?? 0),
             'internal' => (int) ($statRow->internal_cnt ?? 0),
             'internal_tk' => (int) ($statRow->internal_cnt ?? 0),
             'external_umum' => (int) ($statRow->external_cnt ?? 0),
@@ -387,6 +401,9 @@ class AdminSpmbController extends Controller
             'verified' => (int) ($statRow->verified_cnt ?? 0),
             'accepted' => (int) ($statRow->accepted_cnt ?? 0),
             'enrolled' => (int) ($statRow->enrolled_cnt ?? 0),
+            'withdrawn' => (int) ($statRow->withdrawn_cnt ?? 0),
+            'quota' => $unitQuota,
+            'remaining_quota' => $unitQuota > 0 ? max(0, $unitQuota - $activeTotal) : 0,
         ];
 
         $applicants = $query->latest()->paginate(15)->withQueryString();
@@ -425,6 +442,7 @@ class AdminSpmbController extends Controller
             'privateRegistrationUrl' => $isSdKota ? url('/spmb/daftar/sd-kota') : null,
             'registrationUrl' => $registrationUrl,
             'isTkKb' => $isTkKb,
+            'withdrawalReasonPresets' => SpmbApplicant::WITHDRAWAL_REASON_PRESETS,
         ]);
     }
 
@@ -444,6 +462,8 @@ class AdminSpmbController extends Controller
             'evaluator',
             'admissionPaymentVerifier',
             'settlementPaymentVerifier',
+            'withdrawnBy',
+            'restoredBy',
         ]);
 
         $setting = SpmbSetting::where('unit_id', $applicant->unit_id)->first();
@@ -471,7 +491,25 @@ class AdminSpmbController extends Controller
             'isFutureInden' => $setting ? $setting->isFutureIndenYear($applicant->academic_year) : false,
             'isSdKraksaan' => $sdKraksaanFeeService->isSdKraksaanApplicant($applicant),
             'sdKraksaanFeeGuide' => $sdKraksaanFeeService->buildFeeGuide($applicant, $setting),
+            'withdrawalReasonPresets' => SpmbApplicant::WITHDRAWAL_REASON_PRESETS,
+            'canWithdraw' => $applicant->canBeWithdrawn(),
         ]);
+    }
+
+    /**
+     * Guard workflow mutations when applicant is already withdrawn/cancelled.
+     */
+    protected function guardActiveApplicant(SpmbApplicant $applicant)
+    {
+        if ($applicant->isWithdrawn()) {
+            return back()->with('error', "Calon siswa {$applicant->full_name} berstatus Mengundurkan Diri. Aktifkan kembali terlebih dahulu jika ingin melanjutkan proses seleksi.");
+        }
+
+        if ($applicant->isInactive()) {
+            return back()->with('error', "Calon siswa {$applicant->full_name} berstatus tidak aktif ({$applicant->status_label}).");
+        }
+
+        return null;
     }
 
     /**
@@ -480,6 +518,10 @@ class AdminSpmbController extends Controller
     public function verifyPayment(Request $request, SpmbApplicant $applicant)
     {
         $this->authorizeSpmb($applicant->unit_id);
+
+        if ($guard = $this->guardActiveApplicant($applicant)) {
+            return $guard;
+        }
 
         $setting = SpmbSetting::where('unit_id', $applicant->unit_id)->first();
         $isFutureInden = $setting ? $setting->isFutureIndenYear($applicant->academic_year) : false;
@@ -510,6 +552,10 @@ class AdminSpmbController extends Controller
     public function setSchedule(Request $request, SpmbApplicant $applicant)
     {
         $this->authorizeSpmb($applicant->unit_id);
+
+        if ($guard = $this->guardActiveApplicant($applicant)) {
+            return $guard;
+        }
 
         $request->validate([
             'observation_date' => 'required|date',
@@ -547,6 +593,10 @@ class AdminSpmbController extends Controller
     public function saveEvaluation(Request $request, SpmbApplicant $applicant, SpmbService $spmbService)
     {
         $this->authorizeSpmb($applicant->unit_id);
+
+        if ($guard = $this->guardActiveApplicant($applicant)) {
+            return $guard;
+        }
 
         $request->validate([
             'evaluation_result' => 'required|in:accepted,reserve,rejected',
@@ -619,6 +669,10 @@ class AdminSpmbController extends Controller
     public function setVirtualAccount(Request $request, SpmbApplicant $applicant)
     {
         $this->authorizeSpmb($applicant->unit_id);
+
+        if ($guard = $this->guardActiveApplicant($applicant)) {
+            return $guard;
+        }
 
         $request->validate([
             'virtual_account_number' => [
@@ -721,6 +775,10 @@ class AdminSpmbController extends Controller
     {
         $this->authorizeSpmb($applicant->unit_id);
 
+        if ($guard = $this->guardActiveApplicant($applicant)) {
+            return $guard;
+        }
+
         $request->validate([
             'paid_admission_amount' => 'required|numeric|min:0',
             'admission_payment_status' => 'required|in:partial,paid',
@@ -792,6 +850,10 @@ class AdminSpmbController extends Controller
     {
         $this->authorizeSpmb($applicant->unit_id);
 
+        if ($guard = $this->guardActiveApplicant($applicant)) {
+            return $guard;
+        }
+
         if (!in_array($applicant->status, ['accepted', 'partial_paid', 'fully_paid'])) {
             return back()->withErrors(['error' => 'Hanya calon siswa yang telah diterima atau telah daftar ulang yang dapat dipindahkan ke Data Siswa Aktif.']);
         }
@@ -801,6 +863,51 @@ class AdminSpmbController extends Controller
         $unitName = $applicant->unit ? $applicant->unit->name : 'Namira';
 
         return back()->with('success', "Calon siswa {$applicant->full_name} berhasil resmi dipindahkan menjadi Siswa Aktif {$unitName} dengan NIS: {$student->nis}.");
+    }
+
+    /**
+     * Mark an in-process applicant as withdrawn ("Mengundurkan Diri").
+     */
+    public function withdraw(Request $request, SpmbApplicant $applicant, SpmbService $spmbService)
+    {
+        $this->authorizeSpmb($applicant->unit_id);
+
+        $validated = $request->validate([
+            'withdrawal_reason' => 'required|string|max:150',
+            'withdrawal_notes' => 'nullable|string|max:1000',
+        ], [
+            'withdrawal_reason.required' => 'Alasan mengundurkan diri wajib dipilih atau diisi.',
+            'withdrawal_reason.max' => 'Alasan mengundurkan diri maksimal 150 karakter.',
+        ]);
+
+        try {
+            $spmbService->withdrawApplicant(
+                $applicant,
+                Auth::user(),
+                $validated['withdrawal_reason'],
+                $validated['withdrawal_notes'] ?? null
+            );
+        } catch (InvalidArgumentException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', "Pendaftar {$applicant->full_name} ({$applicant->registration_number}) ditandai Mengundurkan Diri. Kuota aktif otomatis dibebaskan dan bukti pembayaran tetap tersimpan sebagai arsip.");
+    }
+
+    /**
+     * Restore a withdrawn applicant back to their prior status.
+     */
+    public function restore(SpmbApplicant $applicant, SpmbService $spmbService)
+    {
+        $this->authorizeSpmb($applicant->unit_id);
+
+        try {
+            $restored = $spmbService->restoreWithdrawnApplicant($applicant, Auth::user());
+        } catch (InvalidArgumentException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', "Pendaftar {$restored->full_name} ({$restored->registration_number}) berhasil diaktifkan kembali ke status: {$restored->status_label}.");
     }
 
     /**
@@ -1179,7 +1286,7 @@ class AdminSpmbController extends Controller
         $duplicateApplicant = SpmbApplicant::where('unit_id', $applicant->unit_id)
             ->where('parent_phone', $cleanPhone)
             ->where('id', '!=', $applicant->id)
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', SpmbApplicant::INACTIVE_STATUSES)
             ->when($targetAcademicYear, fn ($q) => $q->where('academic_year', $targetAcademicYear))
             ->get()
             ->first(function ($app) use ($normalizedInputName) {
@@ -1358,6 +1465,9 @@ class AdminSpmbController extends Controller
                 'Total Biaya Masuk',
                 'Nominal Sudah Dibayar',
                 'Status Daftar Ulang',
+                'Tanggal Mengundurkan Diri',
+                'Alasan Mengundurkan Diri',
+                'Catatan Pengunduran Diri',
             ]);
 
             foreach ($applicants as $idx => $app) {
@@ -1399,6 +1509,9 @@ class AdminSpmbController extends Controller
                     (float) ($app->total_admission_fee ?? 0),
                     (float) ($app->paid_admission_amount ?? 0),
                     $app->admission_payment_status ?? 'unpaid',
+                    $app->withdrawn_at ? $app->withdrawn_at->timezone('Asia/Jakarta')->format('Y-m-d H:i') : '-',
+                    $app->withdrawal_reason ?? '-',
+                    $app->withdrawal_notes ?? '-',
                 ]);
             }
 
@@ -1425,6 +1538,9 @@ class AdminSpmbController extends Controller
             }
         } else {
             $this->applyApplicantFilters($query, $request);
+            if (! $request->filled('status') || $request->status === 'all') {
+                $query->whereNotIn('status', SpmbApplicant::INACTIVE_STATUSES);
+            }
         }
 
         if (!$request->boolean('include_existing', false)) {

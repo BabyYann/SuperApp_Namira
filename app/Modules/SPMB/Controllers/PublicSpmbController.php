@@ -309,7 +309,7 @@ class PublicSpmbController extends Controller
                 $q->where('academic_year', $academicYear)
                     ->orWhereNull('academic_year');
             })
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', SpmbApplicant::INACTIVE_STATUSES)
             ->get()
             ->first(function ($app) use ($normalizedInputName) {
                 $existingName = strtolower(trim(preg_replace('/\s+/', ' ', (string) $app->full_name)));
@@ -423,7 +423,7 @@ class PublicSpmbController extends Controller
             return redirect()->route('spmb.index')->with('info', 'Pendaftaran SD Namira Kraksaan saat ini belum dibuka atau sedang ditutup.');
         }
 
-        $totalApplicants = SpmbApplicant::where('unit_id', $unit->id)->count();
+        $totalApplicants = SpmbApplicant::where('unit_id', $unit->id)->active()->count();
         $academicYearOptions = $setting->getSelectableAcademicYears('Gelombang Aktif', 'Gelombang Umum & Konfirmasi Inden Tahun Ajaran berjalan');
         $selectedAcademicYear = $this->resolveRequestedAcademicYear($request, $setting);
 
@@ -658,7 +658,7 @@ class PublicSpmbController extends Controller
             return redirect()->route('spmb.index')->with('info', 'Pendaftaran SD Namira Kota Probolinggo saat ini sedang ditutup.');
         }
 
-        $totalApplicants = SpmbApplicant::where('unit_id', $unit->id)->count();
+        $totalApplicants = SpmbApplicant::where('unit_id', $unit->id)->active()->count();
         $academicYearOptions = $setting->getSelectableAcademicYears('Jalur Inden Aktif', 'Pendaftaran Inden SD Namira Kota Probolinggo TA berjalan');
         $selectedAcademicYear = $this->resolveRequestedAcademicYear($request, $setting);
 
@@ -869,7 +869,7 @@ class PublicSpmbController extends Controller
             return redirect()->route('spmb.index')->with('info', 'Pendaftaran SMP Namira saat ini belum dibuka atau sedang ditutup.');
         }
 
-        $totalApplicants = SpmbApplicant::where('unit_id', $unit->id)->count();
+        $totalApplicants = SpmbApplicant::where('unit_id', $unit->id)->active()->count();
         $academicYearOptions = $setting->getSelectableAcademicYears('Jalur Inden Aktif', 'Pendaftaran Jalur Inden SMP Namira TA berjalan');
         $selectedAcademicYear = $this->resolveRequestedAcademicYear($request, $setting);
 
@@ -1115,7 +1115,7 @@ class PublicSpmbController extends Controller
         }) ?? $entries[0];
 
         $selectedAcademicYear = $this->resolveRequestedAcademicYear($request, $activeEntry['setting']);
-        $totalApplicants = SpmbApplicant::where('unit_id', $activeEntry['unit']->id)->count();
+        $totalApplicants = SpmbApplicant::where('unit_id', $activeEntry['unit']->id)->active()->count();
 
         return Inertia::render('SPMB/Public/RegisterTK', [
             'unit' => $activeEntry['unit'],
@@ -1432,12 +1432,20 @@ class PublicSpmbController extends Controller
                 'evaluation_result' => $a->evaluation_result,
                 'admission_payment_status' => $a->admission_payment_status,
                 'paid_admission_amount' => $a->paid_admission_amount,
+                'withdrawn_at' => $a->withdrawn_at?->timezone('Asia/Jakarta')->format('Y-m-d H:i:s'),
+                'withdrawal_reason' => $a->withdrawal_reason,
                 'created_at' => $a->created_at?->timezone('Asia/Jakarta')->format('Y-m-d H:i:s'),
                 'updated_at' => $a->updated_at?->timezone('Asia/Jakarta')->format('Y-m-d H:i:s'),
             ];
         });
 
-        $unitSummary = SpmbApplicant::select('unit_id', 'academic_year', DB::raw('count(*) as total'))
+        $unitSummary = SpmbApplicant::select(
+            'unit_id',
+            'academic_year',
+            DB::raw('count(*) as total'),
+            DB::raw("SUM(CASE WHEN status NOT IN ('cancelled', 'withdrawn') THEN 1 ELSE 0 END) as active_total"),
+            DB::raw("SUM(CASE WHEN status = 'withdrawn' THEN 1 ELSE 0 END) as withdrawn_total")
+        )
             ->groupBy('unit_id', 'academic_year')
             ->with('unit:id,name,code')
             ->get()
@@ -1447,6 +1455,8 @@ class PublicSpmbController extends Controller
                 'unit_code' => $row->unit?->code,
                 'academic_year' => $row->academic_year,
                 'total' => (int) $row->total,
+                'active_total' => (int) $row->active_total,
+                'withdrawn_total' => (int) $row->withdrawn_total,
             ]);
 
         return response()->json([

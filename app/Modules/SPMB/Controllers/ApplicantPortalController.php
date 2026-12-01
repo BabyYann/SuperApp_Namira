@@ -117,7 +117,7 @@ class ApplicantPortalController extends Controller
         $isAnnouncementReleased = $this->isAnnouncementReleasedForApplicant($applicant, $setting);
 
         // Amankan nilai dan catatan evaluasi internal agar tidak bocor ke browser orang tua
-        $hiddenFields = ['academic_score_details', 'evaluation_notes'];
+        $hiddenFields = ['academic_score_details', 'evaluation_notes', 'withdrawal_notes'];
         if (!$isAnnouncementReleased) {
             $hiddenFields = array_merge($hiddenFields, [
                 'evaluation_result',
@@ -148,8 +148,13 @@ class ApplicantPortalController extends Controller
     public function printCard(SpmbApplicant $applicant)
     {
         $user = Auth::user();
-        if (!$this->isApplicantOwner($applicant, $user) && !$user->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'admin_unit', 'kepala_sekolah', 'panitia_spmb'])) {
+        $isStaff = $user->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'admin_unit', 'kepala_sekolah', 'panitia_spmb']);
+        if (!$this->isApplicantOwner($applicant, $user) && !$isStaff) {
             abort(403, 'Akses ditolak.');
+        }
+
+        if (!$isStaff && $applicant->isInactive()) {
+            abort(403, 'Kartu Tanda Peserta tidak tersedia karena status pendaftaran Mengundurkan Diri / Dibatalkan.');
         }
 
         $applicant->load('unit');
@@ -350,6 +355,10 @@ class ApplicantPortalController extends Controller
             abort(403, 'Akses ditolak.');
         }
 
+        if ($applicant->isInactive()) {
+            return back()->with('error', 'Bukti daftar ulang tidak dapat diunggah karena status pendaftaran Mengundurkan Diri / Dibatalkan.');
+        }
+
         $request->validate([
             'payment_proof' => 'required|file|mimes:jpg,jpeg,png,webp,pdf|max:10240',
             'payment_type' => 'nullable|in:termin_1,termin_2,pelunasan',
@@ -427,6 +436,10 @@ class ApplicantPortalController extends Controller
             return back()->with('error', 'Biodata tidak dapat diubah karena siswa telah resmi ditetapkan menjadi Siswa Aktif.');
         }
 
+        if ($applicant->isInactive()) {
+            return back()->with('error', 'Biodata tidak dapat diubah karena status pendaftaran Mengundurkan Diri / Dibatalkan.');
+        }
+
         $request->validate([
             'full_name' => 'required|string|max:255',
             'nickname' => 'nullable|string|max:100',
@@ -486,7 +499,7 @@ class ApplicantPortalController extends Controller
         $duplicateApplicant = SpmbApplicant::where('unit_id', $applicant->unit_id)
             ->where('parent_phone', $cleanPhone)
             ->where('id', '!=', $applicant->id)
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', SpmbApplicant::INACTIVE_STATUSES)
             ->when($applicant->academic_year, fn ($q) => $q->where('academic_year', $applicant->academic_year))
             ->get()
             ->first(function ($app) use ($normalizedInputName) {
@@ -589,6 +602,10 @@ class ApplicantPortalController extends Controller
             abort(403, 'Akses ditolak.');
         }
 
+        if ($applicant->isInactive()) {
+            return back()->with('error', 'Bukti pembayaran pendaftaran tidak dapat diganti karena status pendaftaran Mengundurkan Diri / Dibatalkan.');
+        }
+
         if ($applicant->registration_payment_verified_at) {
             return back()->with('error', 'Bukti pembayaran pendaftaran sudah diverifikasi panitia dan tidak dapat diganti.');
         }
@@ -632,6 +649,10 @@ class ApplicantPortalController extends Controller
 
         if ($applicant->status === 'enrolled') {
             return back()->with('error', 'Berkas tidak dapat diubah karena siswa telah resmi ditetapkan menjadi Siswa Aktif.');
+        }
+
+        if ($applicant->isInactive()) {
+            return back()->with('error', 'Berkas tidak dapat diubah karena status pendaftaran Mengundurkan Diri / Dibatalkan.');
         }
 
         $request->validate([

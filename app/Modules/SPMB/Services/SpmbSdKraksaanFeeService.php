@@ -76,6 +76,10 @@ class SpmbSdKraksaanFeeService
             return false;
         }
 
+        if (in_array($applicant->status, SpmbApplicant::INACTIVE_STATUSES, true)) {
+            return false;
+        }
+
         return $this->hasPaidRegistration($applicant);
     }
 

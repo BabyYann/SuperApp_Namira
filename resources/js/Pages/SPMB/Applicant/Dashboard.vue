@@ -52,6 +52,8 @@ const isSameSelectionDay = computed(() => {
 });
 
 const applicantAcademicYear = computed(() => props.applicant?.academic_year || props.setting?.academic_year || '2027/2028');
+const isWithdrawn = computed(() => props.applicant?.status === 'withdrawn');
+const isInactive = computed(() => ['withdrawn', 'cancelled'].includes(props.applicant?.status));
 
 const isTkKb = computed(() => {
     const unitName = (props.applicant?.unit?.name || '').toLowerCase();
@@ -461,7 +463,7 @@ const supportingDocsCompletedCount = computed(() => {
                             <p class="text-[11px] text-slate-500 mt-0.5">
                                 Orang Tua: {{ applicant.father_name || applicant.mother_name }} | No. WA: {{ applicant.parent_phone }}
                             </p>
-                            <div v-if="applicant.status !== 'enrolled'" class="mt-2.5 flex flex-wrap items-center gap-2">
+                            <div v-if="applicant.status !== 'enrolled' && !isInactive" class="mt-2.5 flex flex-wrap items-center gap-2">
                                 <button
                                     type="button"
                                     @click="openEditModal"
@@ -492,9 +494,15 @@ const supportingDocsCompletedCount = computed(() => {
                     </div>
 
                     <!-- Status Highlight -->
-                    <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 sm:p-4 text-left sm:text-right shrink-0 w-full sm:w-auto sm:min-w-[200px]">
+                    <div
+                        class="rounded-xl p-3.5 sm:p-4 text-left sm:text-right shrink-0 w-full sm:w-auto sm:min-w-[200px] border"
+                        :class="isWithdrawn ? 'bg-orange-50 border-orange-200' : 'bg-slate-50 border-slate-200'"
+                    >
                         <span class="text-[10px] sm:text-[11px] font-semibold text-slate-500 block uppercase">Status Pendaftaran:</span>
-                        <strong class="text-sm font-extrabold text-emerald-700 block mt-0.5">
+                        <strong
+                            class="text-sm font-extrabold block mt-0.5"
+                            :class="isWithdrawn ? 'text-orange-700' : 'text-emerald-700'"
+                        >
                             {{ !isAnnouncementReleased && ['accepted', 'reserve', 'rejected'].includes(applicant.status) ? 'Menunggu Pengumuman' : applicant.status_label }}
                         </strong>
                         <span class="text-[10px] text-slate-500 font-semibold block mt-1">
@@ -504,9 +512,57 @@ const supportingDocsCompletedCount = computed(() => {
                 </div>
             </div>
 
+            <!-- Withdrawal Notice Banner -->
+            <div
+                v-if="isWithdrawn"
+                class="bg-orange-50/90 border border-orange-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-3"
+            >
+                <div class="flex items-start gap-3.5">
+                    <div class="w-10 h-10 rounded-xl bg-orange-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                        <ExclamationTriangleIcon class="w-5 h-5" />
+                    </div>
+                    <div class="space-y-1.5 text-xs text-orange-950">
+                        <h3 class="text-sm sm:text-base font-black text-orange-950">
+                            Status Pendaftaran: Mengundurkan Diri
+                        </h3>
+                        <p class="leading-relaxed">
+                            Pendaftaran Ananda <strong>{{ applicant.full_name }}</strong> pada <strong>{{ unitDisplayName }}</strong> (TA {{ applicantAcademicYear }}) telah dicatat mengundurkan diri
+                            <span v-if="applicant.withdrawn_at"> pada <strong>{{ formatIndonesianDate(applicant.withdrawn_at) }}</strong></span>.
+                        </p>
+                        <p v-if="applicant.withdrawal_reason" class="font-semibold text-orange-900">
+                            Alasan: {{ applicant.withdrawal_reason }}
+                        </p>
+                        <p class="text-[11px] text-orange-900/80 leading-relaxed">
+                            Sesuai ketentuan SPMB, biaya pendaftaran yang telah dibayarkan tidak dapat dikembalikan (<em>non-refundable</em>) dan bukti pembayaran tetap tersimpan sebagai arsip. Apabila terdapat kekeliruan atau Ayah/Bunda ingin mengaktifkan kembali pendaftaran, silakan menghubungi Panitia SPMB.
+                        </p>
+                        <div class="pt-1 flex flex-wrap items-center gap-2.5">
+                            <a
+                                v-if="applicant.registration_payment_proof_url"
+                                :href="applicant.registration_payment_proof_url"
+                                target="_blank"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-orange-100 text-orange-900 border border-orange-300 text-[11px] font-bold transition"
+                            >
+                                <DocumentTextIcon class="w-3.5 h-3.5" />
+                                <span>Lihat Arsip Bukti Pembayaran</span>
+                            </a>
+                            <a
+                                v-if="setting?.contact_whatsapp"
+                                :href="`https://wa.me/${String(setting.contact_whatsapp).replace(/[^0-9]/g, '').replace(/^0/, '62')}`"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold transition"
+                            >
+                                <PhoneIcon class="w-3.5 h-3.5" />
+                                <span>Hubungi Panitia SPMB</span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <!-- Official WhatsApp Group Invitation Banner -->
             <div 
-                v-if="setting?.whatsapp_group_link" 
+                v-if="setting?.whatsapp_group_link && !isInactive" 
                 class="bg-gradient-to-r from-[#064e3b] via-emerald-800 to-teal-800 text-white rounded-2xl p-4 sm:p-6 shadow-sm border border-emerald-700/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
             >
                 <div class="flex items-start gap-3.5 sm:gap-4">
@@ -542,7 +598,7 @@ const supportingDocsCompletedCount = computed(() => {
             </div>
 
             <!-- Flexible Supporting Documents Upload Section (Pas Foto, KK, Akta, KTP) -->
-            <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-xs space-y-4">
+            <div v-if="!isInactive" class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-xs space-y-4">
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
                     <div>
                         <h3 class="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-slate-800 flex items-center gap-2">
@@ -743,7 +799,7 @@ const supportingDocsCompletedCount = computed(() => {
             </div>
 
             <!-- Milestone Progress Tracker -->
-            <div class="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">
+            <div v-if="!isInactive" class="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">
                 <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 mb-5 flex items-center gap-2">
                     <ClockIcon class="w-4 h-4 text-emerald-700" />
                     <span>Perjalanan Pendaftaran Peserta Didik Baru</span>
@@ -863,7 +919,7 @@ const supportingDocsCompletedCount = computed(() => {
             </div>
 
             <!-- Documents Download Center -->
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+            <div v-if="!isInactive" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
                 
                 <!-- 1. Kartu Peserta -->
                 <div class="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col justify-between shadow-xs">
@@ -984,7 +1040,7 @@ const supportingDocsCompletedCount = computed(() => {
             </div>
 
             <!-- Two Offline Schedule Cards -->
-            <div class="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">
+            <div v-if="!isInactive" class="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">
                 <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
                     <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
                         <CalendarDaysIcon class="w-4 h-4 text-emerald-700" />
