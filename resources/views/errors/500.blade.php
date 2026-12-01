@@ -106,16 +106,29 @@
         <h1 class="text-2xl font-black text-slate-800 tracking-tight leading-snug mb-3">
             Kesalahan Internal Server
         </h1>
+        @php
+            $isDebug = config('app.debug');
+            $isDatabaseDown = isset($exception) && (
+                $exception instanceof \PDOException ||
+                $exception instanceof \Illuminate\Database\QueryException ||
+                $exception->getPrevious() instanceof \PDOException
+            );
+            $safeMessage = $isDebug && isset($exception) && $exception->getMessage()
+                ? $exception->getMessage()
+                : ($isDatabaseDown
+                    ? 'Layanan basis data server sedang mengalami gangguan sementara. Silakan tunggu beberapa saat lalu muat ulang halaman.'
+                    : 'Terjadi gangguan internal pada server kami. Wira dan tim pengembang sedang berusaha memperbaiki kendala ini secepatnya.');
+        @endphp
         <p class="text-slate-500 font-medium text-sm leading-relaxed max-w-md mx-auto mb-8">
-            {{ $exception->getMessage() ?: 'Terjadi gangguan internal pada server kami. Wira dan tim pengembang sedang berusaha memperbaiki kendala ini secepatnya.' }}
+            {{ $safeMessage }}
         </p>
 
         <!-- Dynamic Action Buttons -->
         <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
-            <button onclick="window.history.back()" class="w-full sm:w-auto px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs tracking-wider uppercase rounded-2xl transition-all active:scale-95 shadow-sm">
-                &larr; Kembali
+            <button onclick="window.location.reload()" class="w-full sm:w-auto px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs tracking-wider uppercase rounded-2xl transition-all active:scale-95 shadow-sm">
+                Muat Ulang
             </button>
-            <a href="/dashboard" class="w-full sm:w-auto px-8 py-3 bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs tracking-wider uppercase rounded-2xl transition-all active:scale-95 shadow-md shadow-rose-500/20">
+            <a href="/" class="w-full sm:w-auto px-8 py-3 bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs tracking-wider uppercase rounded-2xl transition-all active:scale-95 shadow-md shadow-rose-500/20">
                 Ke Beranda Utama
             </a>
         </div>

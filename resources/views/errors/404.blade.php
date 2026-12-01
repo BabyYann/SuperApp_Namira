@@ -108,7 +108,7 @@
             Halaman Tidak Ditemukan
         </h1>
         <p class="text-slate-500 font-medium text-sm leading-relaxed max-w-md mx-auto mb-8">
-            {{ $exception->getMessage() ?: 'Halaman yang Anda cari tidak ditemukan. Wira kehilangan jejak navigasi untuk tautan ini.' }}
+            {{ config('app.debug') && isset($exception) && $exception->getMessage() ? $exception->getMessage() : 'Halaman yang Anda cari tidak ditemukan. Wira kehilangan jejak navigasi untuk tautan ini.' }}
         </p>
 
         <!-- Dynamic Action Buttons -->
