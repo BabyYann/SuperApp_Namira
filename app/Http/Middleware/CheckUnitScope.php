@@ -19,19 +19,8 @@ class CheckUnitScope
     {
         if (Auth::check()) {
             $user = Auth::user();
-            
-            // Check if user has any global role (by role name OR team_id is null)
-            $globalRoleNames = ['super_admin_yayasan', 'admin_yayasan', 'staff_yayasan', 'pengawas_yayasan', 'humas_yayasan'];
 
-            $hasGlobalRole = \DB::table('model_has_roles')
-                ->join('roles', 'model_has_roles.role_id', '=', 'roles.id')
-                ->where('model_has_roles.model_id', $user->id)
-                ->where('model_has_roles.model_type', get_class($user))
-                ->where(function ($q) use ($globalRoleNames) {
-                    $q->whereNull('model_has_roles.team_id')
-                      ->orWhereIn('roles.name', $globalRoleNames);
-                })
-                ->exists();
+            $hasGlobalRole = $user->hasGlobalRole();
 
             $userTeamIds = \DB::table('model_has_roles')
                 ->where('model_id', $user->id)

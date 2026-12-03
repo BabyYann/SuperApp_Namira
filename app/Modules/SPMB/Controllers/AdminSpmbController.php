@@ -32,17 +32,17 @@ class AdminSpmbController extends Controller
     protected function authorizeSpmb(?int $targetUnitId = null)
     {
         $user = Auth::user();
-        $globalRoles = ['super_admin_yayasan', 'admin_yayasan', 'pembina_yayasan', 'pengawas_yayasan', 'humas_yayasan', 'staff_yayasan'];
+        $globalRoles = User::GLOBAL_ROLES;
         $unitRoles = ['admin_unit', 'kepala_sekolah', 'panitia_spmb', 'humas_unit'];
 
-        if (!$user->hasAnyRole(array_merge($globalRoles, $unitRoles))) {
+        if (! $user->hasGlobalRole() && ! $user->hasAnyRole(array_merge($globalRoles, $unitRoles))) {
             abort(403, 'Akses Ditolak: Anda tidak memiliki wewenang untuk mengelola SPMB.');
         }
 
         // Enforce unit scope if user is unit-scoped (admin_unit, kepala_sekolah, panitia_spmb, humas_unit)
-        if ($targetUnitId && !$user->hasAnyRole($globalRoles)) {
+        if ($targetUnitId && ! $user->hasGlobalRole()) {
             $activeUnitId = session('active_unit_id');
-            if ($activeUnitId && (int)$activeUnitId !== (int)$targetUnitId) {
+            if ($activeUnitId && (int) $activeUnitId !== (int) $targetUnitId) {
                 abort(403, 'Akses Ditolak: Anda tidak memiliki wewenang untuk mengelola pendaftar unit lain.');
             }
         }
@@ -927,6 +927,10 @@ class AdminSpmbController extends Controller
         $spmbService = app(SpmbService::class);
         $isSmpUnit = $spmbService->isSmpUnit($targetUnit);
         $isTkKbUnit = $spmbService->isTkOrKbUnit($targetUnit);
+        $isSdKraksaanUnit = strtoupper(trim((string) ($targetUnit->code ?? ''))) === 'SD';
+        $defaultAdmissionFee = $isTkKbUnit
+            ? 4500000
+            : ($isSdKraksaanUnit ? SpmbSdKraksaanFeeService::TOTAL_PUTRA : 8500000);
 
         $setting = SpmbSetting::firstOrCreate(
             ['unit_id' => $targetUnit->id],
@@ -940,8 +944,8 @@ class AdminSpmbController extends Controller
                 'registration_fee' => 250000,
                 'bank_name' => 'Bank Jatim',
                 'bank_account_number' => null,
-                'bank_account_holder' => $isTkKbUnit ? strtoupper($targetUnit->name) : 'NAMIRA SCHOOL KOTA PROBOLINGGO',
-                'admission_fee_total' => $isTkKbUnit ? 4500000 : 8500000,
+                'bank_account_holder' => $isTkKbUnit ? strtoupper($targetUnit->name) : ($isSdKraksaanUnit ? 'SD NAMIRA PENDAFTARAN' : 'NAMIRA SCHOOL KOTA PROBOLINGGO'),
+                'admission_fee_total' => $defaultAdmissionFee,
                 'min_down_payment_percentage' => $isSmpUnit ? 100 : 60,
                 'is_active' => ! $isTkKbUnit,
                 'contact_whatsapp' => '082332922521',

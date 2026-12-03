@@ -2,11 +2,12 @@
 
 namespace App\Console\Commands;
 
-use Illuminate\Console\Command;
 use App\Modules\Academic\Models\ClassSchedule;
-use App\Services\NotificationDispatcher;
 use App\Modules\Yayasan\Models\Holiday;
+use App\Services\NotificationDispatcher;
 use Carbon\Carbon;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 
 class SendTeachingJournalReminder extends Command
 {
@@ -74,6 +75,12 @@ class SendTeachingJournalReminder extends Command
 
             $teacherUser = $schedule->teacher?->user;
             if (!$teacherUser) {
+                continue;
+            }
+
+            // Idempotency guard: send at most one reminder per schedule per day
+            $reminderCacheKey = "journal_reminder_sent:{$today->toDateString()}:{$schedule->id}";
+            if (! Cache::add($reminderCacheKey, true, $today->copy()->endOfDay())) {
                 continue;
             }
 

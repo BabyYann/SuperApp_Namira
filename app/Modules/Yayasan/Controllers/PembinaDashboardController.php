@@ -3,23 +3,24 @@
 namespace App\Modules\Yayasan\Controllers;
 
 use App\Http\Controllers\Controller;
-use App\Models\User;
+use App\Models\EmployeeAttendance;
 use App\Models\UniversityDestination;
-use App\Modules\Academic\Models\Student;
-use App\Modules\Yayasan\Models\Unit;
-use App\Modules\Sarpar\Models\SarparAsset;
+use App\Models\User;
 use App\Modules\Finance\Models\StudentBill;
 use App\Modules\Finance\Models\Transaction;
-use App\Modules\Employee\Models\AttendanceLog;
+use App\Modules\Sarpar\Models\Inventory;
+use App\Modules\Yayasan\Models\Unit;
 use Illuminate\Http\Request;
-use Inertia\Inertia;
 use Illuminate\Support\Facades\DB;
+use Inertia\Inertia;
 
 class PembinaDashboardController extends Controller
 {
     public function index(Request $request)
     {
-        $selectedUnitId = $request->query('unit_id', session('active_unit_id'));
+        $selectedUnitId = $request->has('unit_id')
+            ? ($request->query('unit_id') ? (int) $request->query('unit_id') : null)
+            : session('active_unit_id');
         $activeUnits = $request->attributes->get('resolved_all_units') ?? Unit::orderBy('id')->get();
 
         // 1. Student Statistics (single GROUP BY instead of extra Unit::withCount + Student::count)
@@ -40,19 +41,26 @@ class PembinaDashboardController extends Controller
             ];
         })->values();
 
-        // 2. Staff & Educator Statistics (single aggregate query instead of 7x Spatie role lookups)
-        $roleStats = DB::table('model_has_roles as mhr')
+        // 2. Staff & Educator Statistics (unit-aware single aggregate query)
+        $roleStatsQuery = DB::table('model_has_roles as mhr')
             ->join('roles as r', 'r.id', '=', 'mhr.role_id')
-            ->where('mhr.model_type', User::class)
+            ->where('mhr.model_type', User::class);
+
+        if ($selectedUnitId) {
+            $roleStatsQuery->where('mhr.team_id', (int) $selectedUnitId);
+        }
+
+        $roleStats = $roleStatsQuery
             ->selectRaw("
-                COUNT(DISTINCT CASE WHEN r.name IN ('teacher', 'wali_kelas') THEN mhr.model_id END) as teachers_cnt,
-                COUNT(DISTINCT CASE WHEN r.name IN ('staff_yayasan', 'staff_unit', 'admin_unit', 'staff_admin_keuangan', 'finance') THEN mhr.model_id END) as staff_cnt
+                COUNT(DISTINCT CASE WHEN r.name IN ('teacher', 'wali_kelas', 'guru_alquran') THEN mhr.model_id END) as teachers_cnt,
+                COUNT(DISTINCT CASE WHEN r.name IN ('staff_yayasan', 'staff_unit', 'admin_unit', 'staff_admin_keuangan', 'finance', 'kepala_sekolah', 'koordinator_sarpar', 'humas_unit', 'bk') THEN mhr.model_id END) as staff_cnt,
+                COUNT(DISTINCT CASE WHEN r.name IN ('teacher', 'wali_kelas', 'guru_alquran', 'staff_yayasan', 'staff_unit', 'admin_unit', 'staff_admin_keuangan', 'finance', 'kepala_sekolah', 'koordinator_sarpar', 'humas_unit', 'bk') THEN mhr.model_id END) as total_emp_cnt
             ")
             ->first();
 
         $totalTeachers = (int) ($roleStats->teachers_cnt ?? 0);
         $totalStaff = (int) ($roleStats->staff_cnt ?? 0);
-        $totalUsers = User::count();
+        $totalEmployees = (int) ($roleStats->total_emp_cnt ?? ($totalTeachers + $totalStaff));
 
         // 3. Finance Executive Overview (1 aggregate query instead of 2 cloned SUM queries)
         $totalPaidBills = 0;
@@ -86,12 +94,21 @@ class PembinaDashboardController extends Controller
             // Fallback if table doesn't exist
         }
 
-        // 4. Asset / Sarpar Overview
+        // 4. Asset / Sarpar Overview (uses live Sarpar\Models\Inventory, excluding disposed items)
         $totalAssetCount = 0;
         $totalAssetValue = 0;
         try {
-            $totalAssetCount = SarparAsset::count();
-            $totalAssetValue = SarparAsset::sum('purchase_price') ?? 0;
+            $assetQuery = Inventory::query()->where(function ($q) {
+                $q->whereNull('status')->orWhere('status', '!=', 'dihapus');
+            });
+            if ($selectedUnitId) {
+                $assetQuery->where('unit_id', (int) $selectedUnitId);
+            }
+            $assetAgg = $assetQuery
+                ->selectRaw('COALESCE(SUM(COALESCE(quantity, 1)), 0) as total_qty, COALESCE(SUM(COALESCE(unit_price, 0) * COALESCE(quantity, 1)), 0) as total_val')
+                ->first();
+            $totalAssetCount = (int) ($assetAgg->total_qty ?? 0);
+            $totalAssetValue = (float) ($assetAgg->total_val ?? 0);
         } catch (\Throwable $e) {
             // Fallback
         }
@@ -108,15 +125,35 @@ class PembinaDashboardController extends Controller
             // Fallback
         }
 
-        // 6. Employee Today Attendance Overview
+        // 6. Employee Today Attendance Overview (uses live EmployeeAttendance model)
         $todayAttendanceCount = 0;
         try {
-            $today = date('Y-m-d');
-            $todayAttendanceCount = AttendanceLog::whereDate('scanned_at', $today)->distinct('user_id')->count('user_id');
+            $today = now('Asia/Jakarta')->toDateString();
+            $attQuery = EmployeeAttendance::whereDate('date', $today)
+                ->whereIn('status', ['present', 'late', 'business_trip']);
+
+            if ($selectedUnitId) {
+                $unitId = (int) $selectedUnitId;
+                $attQuery->where(function ($q) use ($unitId) {
+                    $q->whereIn('user_id', function ($sub) use ($unitId) {
+                        $sub->select('user_id')->from('teachers')->where('unit_id', $unitId)->whereNotNull('user_id');
+                    })->orWhereIn('user_id', function ($sub) use ($unitId) {
+                        $sub->select('user_id')->from('staff')->where('unit_id', $unitId)->whereNotNull('user_id');
+                    })->orWhereIn('user_id', function ($sub) use ($unitId) {
+                        $sub->select('model_id')->from('model_has_roles')
+                            ->where('model_type', User::class)
+                            ->where('team_id', $unitId);
+                    });
+                });
+            }
+
+            $todayAttendanceCount = (int) $attQuery->distinct('user_id')->count('user_id');
         } catch (\Throwable $e) {
             // Fallback
         }
-        $attendancePercentage = $totalUsers > 0 ? round(($todayAttendanceCount / max($totalUsers, 1)) * 100, 1) : 0;
+        $attendancePercentage = $totalEmployees > 0
+            ? min(100, round(($todayAttendanceCount / $totalEmployees) * 100, 1))
+            : 0;
 
         return Inertia::render('Yayasan/Pembina/Dashboard', [
             'activeUnits' => $activeUnits,

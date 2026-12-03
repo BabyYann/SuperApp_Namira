@@ -49,7 +49,7 @@ class UnitController extends Controller
             });
         
         $user = auth()->user();
-        $isGlobal = $user->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'pengawas_yayasan', 'humas_yayasan', 'staff_yayasan']);
+        $isGlobal = $user->hasGlobalRole();
         $studentsCount = $isGlobal 
             ? \App\Modules\Academic\Models\Student::count()
             : \App\Modules\Academic\Models\Student::where('unit_id', $unitId)->count();
@@ -232,14 +232,8 @@ class UnitController extends Controller
         ]);
 
         $user = auth()->user();
-        if (!$user->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'pengawas_yayasan', 'humas_yayasan'])) {
-            $hasRoleInUnit = \DB::table('model_has_roles')
-                ->where('model_id', $user->id)
-                ->where('team_id', $request->unit_id)
-                ->exists();
-            if (!$hasRoleInUnit) {
-                abort(403, 'Akses Ditolak: Anda tidak memiliki wewenang untuk berpindah ke unit ini.');
-            }
+        if (! $user->canAccessUnit((int) $request->unit_id)) {
+            abort(403, 'Akses Ditolak: Anda tidak memiliki wewenang untuk berpindah ke unit ini.');
         }
 
         session(['active_unit_id' => $request->unit_id]);

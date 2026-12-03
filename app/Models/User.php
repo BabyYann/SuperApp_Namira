@@ -17,6 +17,22 @@ class User extends Authenticatable implements CanResetPassword
     use HasApiTokens, HasFactory, Notifiable, HasRoles;
 
     /**
+     * Canonical foundation-wide roles with cross-unit visibility.
+     *
+     * @var list<string>
+     */
+    public const GLOBAL_ROLES = [
+        'super_admin_yayasan',
+        'admin_yayasan',
+        'pembina_yayasan',
+        'pengawas_yayasan',
+        'humas_yayasan',
+        'staff_yayasan',
+    ];
+
+    protected ?bool $cachedHasGlobalRole = null;
+
+    /**
      * The attributes that are mass assignable.
      *
      * @var list<string>
@@ -54,6 +70,50 @@ class User extends Authenticatable implements CanResetPassword
 
     protected ?\Illuminate\Support\Collection $cachedUnits = null;
     protected ?string $cachedProfilePhotoUrl = null;
+
+    /**
+     * Check whether this user holds any global foundation role
+     * (either via team_id = NULL or a canonical global role name),
+     * independent of Spatie's currently active team scope.
+     */
+    public function hasGlobalRole(): bool
+    {
+        if ($this->cachedHasGlobalRole !== null) {
+            return $this->cachedHasGlobalRole;
+        }
+
+        return $this->cachedHasGlobalRole = \Illuminate\Support\Facades\DB::table('model_has_roles')
+            ->join('roles', 'model_has_roles.role_id', '=', 'roles.id')
+            ->where('model_has_roles.model_id', $this->id)
+            ->where('model_has_roles.model_type', static::class)
+            ->where(function ($q) {
+                $q->whereNull('model_has_roles.team_id')
+                    ->orWhereIn('roles.name', self::GLOBAL_ROLES);
+            })
+            ->exists();
+    }
+
+    /**
+     * Check whether this user is authorized to access the given unit ID.
+     */
+    public function canAccessUnit(int $unitId): bool
+    {
+        if ($this->hasGlobalRole()) {
+            return true;
+        }
+
+        $hasTeamRole = \Illuminate\Support\Facades\DB::table('model_has_roles')
+            ->where('model_id', $this->id)
+            ->where('model_type', static::class)
+            ->where('team_id', $unitId)
+            ->exists();
+
+        if ($hasTeamRole) {
+            return true;
+        }
+
+        return $this->getUnitsAttribute()->contains('id', $unitId);
+    }
 
     // Helper to get units via roles & profile tables (teachers, staff, students)
     public function getUnitsAttribute()

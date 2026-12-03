@@ -9,4 +9,12 @@ Artisan::command('inspire', function () {
 
 use Illuminate\Support\Facades\Schedule;
 
-Schedule::command('attendance:auto-alpha')->dailyAt('23:00');
+Schedule::command('attendance:auto-alpha')
+    ->dailyAt('23:00')
+    ->withoutOverlapping();
+
+Schedule::command('journal:send-reminders')
+    ->everyThirtyMinutes()
+    ->between('07:30', '16:30')
+    ->days([1, 2, 3, 4, 5, 6])
+    ->withoutOverlapping();

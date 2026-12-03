@@ -5,6 +5,7 @@ namespace App\Modules\SPMB\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\SPMB\Models\SpmbApplicant;
 use App\Modules\SPMB\Models\SpmbSetting;
+use App\Modules\SPMB\Services\SpmbSdKraksaanFeeService;
 use App\Modules\SPMB\Services\SpmbService;
 use App\Modules\Yayasan\Models\Unit;
 use Illuminate\Http\Request;
@@ -215,6 +216,7 @@ class PublicSpmbController extends Controller
                 'bank_name' => 'Bank Jatim',
                 'bank_account_number' => null,
                 'bank_account_holder' => 'SD NAMIRA PENDAFTARAN',
+                'admission_fee_total' => SpmbSdKraksaanFeeService::TOTAL_PUTRA,
                 'min_down_payment_percentage' => 60,
                 'is_active' => true,
                 'contact_whatsapp' => '082332922521',

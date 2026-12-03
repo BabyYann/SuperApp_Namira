@@ -39,43 +39,53 @@ php artisan test --filter=TestName   # Single test
 Backend code is organized by **domain** under `app/Modules/`, not by layer:
 ```
 app/Modules/
-  Academic/     Controllers, Models, Services, Requests, Exceptions
-  Counseling/   Controllers, Models
-  Employee/     Controllers, Models
-  Finance/      Controllers, Models, Routes
-  LMS/          Controllers/{Guru,Siswa}, Models
-  PublicRelations/ Controllers
-  Sarpar/       Controllers, Models, Services, Exports
-  Student/      Controllers
-  Yayasan/      Controllers, Models
+  Academic/         Controllers, Models, Services/Promotion, Requests, Exceptions
+  Counseling/       Controllers, Models
+  Daycare/          Controllers, Models
+  Employee/         Controllers, Models
+  Extracurricular/  Controllers, Models
+  Finance/          Controllers, Models
+  PublicRelations/  Controllers
+  Quran/            Controllers, Models, Services (Metode Ummi)
+  Sarpar/           Controllers, Models, Services, Exports
+  SPMB/             Controllers, Models, Services (Multi-Unit & Multi-Year Inden)
+  Yayasan/          Controllers, Models
 ```
+*(Note: The Student & Parent portal lives in `app/Http/Controllers/StudentPortalController.php` & `StudentTaskController.php`, and the Sanctum mobile API lives in `app/Http/Controllers/Api/`. Legacy `LMS` module code has been removed.)*
 
 **Service Layer Pattern**: Business logic goes in Services, not Controllers. Follow this pattern when adding new features.
 
 ## RBAC & Unit Scoping (Critical)
 
 ### Roles (Spatie Permission with teams=true)
-Global roles: `super_admin_yayasan`, `admin_yayasan`, `staff_yayasan`
-Unit-scoped roles: `admin_unit`, `staff_unit`, `teacher`, `wali_kelas`, `bk`, `siswa`, `koordinator_sarpar`, `finance`, etc.
+- **Canonical global roles (`User::GLOBAL_ROLES`)**: `super_admin_yayasan`, `admin_yayasan`, `pembina_yayasan`, `pengawas_yayasan`, `humas_yayasan`, `staff_yayasan`
+- **Unit-scoped roles**: `kepala_sekolah`, `admin_unit`, `staff_unit`, `teacher`, `wali_kelas`, `guru_alquran`, `koordinator_alquran`, `koordinator_kurikulum`, `koordinator_kesiswaan`, `koordinator_sarpar`, `bk`, `staff_admin_keuangan`, `finance`, `humas_unit`, `panitia_spmb`, `pelatih_ekskul`, `satpam`, `siswa`, `orang_tua`
+- Always check cross-unit access via `$user->hasGlobalRole()` and `$user->canAccessUnit($unitId)` on `App\Models\User` instead of hardcoding role arrays.
 
 ### Unit Scope System
 - Session key: `active_unit_id` — set by `CheckUnitScope` middleware
 - Spatie team scope: `setPermissionsTeamId($unitId)` applied automatically for non-global roles
-- **All data queries MUST be filtered by `unit_id`** — controllers must respect the active unit scope
-- Super Admin can switch units via TopBar button (route: `yayasan.switch-unit`)
+- **All data queries MUST be filtered by `unit_id`** — controllers must respect the active unit scope (always wrap `orWhere` clauses inside nested `where(fn ($q) => ...)` closures)
+- Mobile/Sanctum API (`App\Http\Controllers\Api\Traits\HasUnitScope`) validates `X-Active-Unit` against `$user->canAccessUnit()` and aborts `403` on unauthorized cross-unit requests
+- Global roles can switch units via TopBar button (route: `yayasan.switch-unit`)
 
 ### Middleware Stack
 | Middleware | Purpose |
 |---|---|
-| `CheckUnitScope` | Sets `active_unit_id` session + Spatie team scope |
+| `CheckUnitScope` | Sets `active_unit_id` session + Spatie team scope using `User::hasGlobalRole()` |
 | `CheckMaintenanceMode` | Blocks all users except `super_admin_yayasan` |
 | `CheckFeatureEnabled` | Blocks module if feature flag is `'0'` (super_admin bypasses) |
 | `EnsureStudentAccess` | Guards student portal routes |
+| `EnsureDaycareUnit` | Guards daycare routes to daycare-enabled units & global leadership |
 
 ### Feature Flags (from `system_settings` cache)
-`feature_finance`, `feature_sarpar`, `feature_counseling`, `feature_academic`, `feature_employee`, `feature_student_login`
+`feature_finance`, `feature_sarpar`, `feature_counseling`, `feature_academic`, `feature_quran`, `feature_extracurricular`, `feature_employee`, `feature_student_login`
 - Accessed via middleware: `->middleware('feature:feature_finance')`
 - Super Admin always bypasses feature checks
+
+### Scheduled Tasks (`routes/console.php`)
+- `attendance:auto-alpha` — daily at `23:00` (`withoutOverlapping`)
+- `journal:send-reminders` — every 30 minutes (`07:30–16:30`, Mon–Sat, `withoutOverlapping`, cached 1x/day per schedule)
 
 ## Frontend Structure
 ```

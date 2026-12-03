@@ -26,9 +26,7 @@ class AuthController extends Controller
 
     private function getUserUnits(User $user): \Illuminate\Support\Collection
     {
-        $hasGlobalRole = $user->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'staff_yayasan']);
-
-        if ($hasGlobalRole) {
+        if ($user->hasGlobalRole()) {
             return \App\Modules\Yayasan\Models\Unit::all();
         }
 
@@ -105,17 +103,12 @@ class AuthController extends Controller
         ]);
 
         $user = $request->user();
-        $unitId = $request->unit_id;
+        $unitId = (int) $request->unit_id;
 
-        $hasGlobalRole = $user->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'staff_yayasan']);
-
-        if (! $hasGlobalRole) {
-            $hasAccess = $user->getUnitsAttribute()->contains('id', $unitId);
-            if (! $hasAccess) {
-                return response()->json([
-                    'message' => 'Anda tidak memiliki akses ke unit ini.',
-                ], 403);
-            }
+        if (! $user->canAccessUnit($unitId)) {
+            return response()->json([
+                'message' => 'Anda tidak memiliki akses ke unit ini.',
+            ], 403);
         }
 
         session(['active_unit_id' => $unitId]);

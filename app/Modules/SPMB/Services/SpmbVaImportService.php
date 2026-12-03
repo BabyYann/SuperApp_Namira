@@ -33,12 +33,34 @@ class SpmbVaImportService
     }
 
     /**
+     * Resolve default admission fee for a unit/applicant when unit setting has no explicit fee.
+     */
+    protected function resolveDefaultFee(Unit $targetUnit, ?SpmbSetting $setting, ?SpmbApplicant $applicant = null): float
+    {
+        if ($setting && $setting->admission_fee_total !== null) {
+            return (float) $setting->admission_fee_total;
+        }
+
+        $code = strtoupper(trim((string) ($targetUnit->code ?? '')));
+        if ($code === 'SD') {
+            $isFemale = $applicant && strtoupper((string) $applicant->gender) === 'P';
+
+            return (float) ($isFemale ? SpmbSdKraksaanFeeService::TOTAL_PUTRI : SpmbSdKraksaanFeeService::TOTAL_PUTRA);
+        }
+
+        if (str_starts_with($code, 'TK') || str_starts_with($code, 'KB')) {
+            return 4500000.0;
+        }
+
+        return 8500000.0;
+    }
+
+    /**
      * Build an Excel (.xlsx) VA import template pre-filled with unit applicants.
      */
     public function buildTemplateSpreadsheet(Unit $targetUnit, ?SpmbSetting $setting, Collection $applicants): Spreadsheet
     {
         $isFullPaymentOnly = $this->isFullPaymentOnly($setting);
-        $defaultFee = (float) ($setting?->admission_fee_total ?? 8500000);
 
         $spreadsheet = new Spreadsheet;
         $sheet = $spreadsheet->getActiveSheet();
@@ -102,7 +124,7 @@ class SpmbVaImportService
         foreach ($applicants as $app) {
             $fee = ($app->total_admission_fee !== null)
                 ? (float) $app->total_admission_fee
-                : $defaultFee;
+                : $this->resolveDefaultFee($targetUnit, $setting, $app);
 
             $sheet->setCellValueExplicit("A{$rowNum}", (string) $app->registration_number, DataType::TYPE_STRING);
             $sheet->setCellValue("B{$rowNum}", (string) $app->full_name);
@@ -219,7 +241,7 @@ class SpmbVaImportService
         }
 
         $isFullPaymentOnly = $this->isFullPaymentOnly($setting);
-        $defaultFee = (float) ($setting?->admission_fee_total ?? 8500000);
+        $defaultFee = $this->resolveDefaultFee($targetUnit, $setting);
 
         $parsedRawRows = [];
         $regNumbers = [];
