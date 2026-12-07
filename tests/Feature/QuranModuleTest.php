@@ -919,4 +919,48 @@ class QuranModuleTest extends TestCase
             ])
             ->assertStatus(403);
     }
+
+    public function test_report_print_uses_transparent_official_unit_logo_and_suppresses_browser_print_metadata(): void
+    {
+        $coordinator = $this->makeUserWithRoles(['koordinator_alquran'], $this->sdUnit->id);
+
+        // Even if the unit has an uploaded JPEG logo (which turns transparent shield corners black),
+        // the Ummi report must prefer the official transparent PNG unit logo.
+        $this->sdUnit->update(['logo' => 'unit-logos/sd-black-bg.jpg']);
+
+        $resolvedLogo = (new QuranSetupService())->resolveUnitLogoUrl($this->sdUnit->fresh());
+        $this->assertStringContainsString('images/landing/logo-sd.png', $resolvedLogo);
+        $this->assertStringNotContainsString('sd-black-bg.jpg', $resolvedLogo);
+
+        $kls = Classroom::create([
+            'unit_id' => $this->sdUnit->id,
+            'academic_year_id' => $this->activeYear->id,
+            'name' => '3A',
+            'level' => '3',
+        ]);
+        $student = Student::create([
+            'user_id' => User::factory()->create()->id,
+            'unit_id' => $this->sdUnit->id,
+            'academic_year_id' => $this->activeYear->id,
+            'classroom_id' => $kls->id,
+            'nis' => 'SD991',
+            'full_name' => 'A. Rayyan Reyndra Alfarezqi',
+            'gender' => 'L',
+            'status' => 'active',
+        ]);
+
+        $this->actingAs($coordinator)
+            ->withSession(['active_unit_id' => $this->sdUnit->id])
+            ->get(route('quran.reports.print', [
+                'academic_year_id' => $this->activeYear->id,
+                'semester' => 'ganjil',
+                'student_ids' => $student->id,
+            ]))
+            ->assertOk()
+            ->assertSee('margin: 0;', false)
+            ->assertSee('class="print-shell"', false)
+            ->assertSee('images/landing/logo-sd.png', false)
+            ->assertSee('images/logo-ummi.png', false)
+            ->assertDontSee('sd-black-bg.jpg', false);
+    }
 }

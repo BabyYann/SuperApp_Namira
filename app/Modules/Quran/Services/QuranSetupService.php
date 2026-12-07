@@ -649,29 +649,34 @@ class QuranSetupService
 
     /**
      * Resolve best unit logo URL for report printing.
+     * Prioritizes official transparent PNG unit logos so uploaded JPEG/non-transparent
+     * unit logos never render with black corners on white paper / PDF printouts.
      */
     public function resolveUnitLogoUrl(?Unit $unit): string
     {
-        if ($unit?->logo_url) {
-            return $unit->logo_url;
-        }
-
         $code = strtoupper((string) ($unit?->code ?? ''));
+        $cat = strtoupper((string) ($unit?->category ?? ''));
         $name = strtolower((string) ($unit?->name ?? ''));
 
         $candidate = null;
-        if (str_starts_with($code, 'SD') || str_contains($name, 'sd')) {
+        if ($cat === 'SD' || str_starts_with($code, 'SD') || preg_match('/\bsd\b/i', $name)) {
             $candidate = 'images/landing/logo-sd.png';
-        } elseif (str_starts_with($code, 'SMP') || str_contains($name, 'smp')) {
+        } elseif ($cat === 'SMP' || str_starts_with($code, 'SMP') || preg_match('/\bsmp\b/i', $name)) {
             $candidate = 'images/landing/logo-smp.png';
-        } elseif (str_starts_with($code, 'TK') || str_contains($name, 'tk')) {
+        } elseif ($cat === 'TK' || str_starts_with($code, 'TK') || preg_match('/\btk\b/i', $name)) {
             $candidate = 'images/landing/logo-tk.png';
-        } elseif (str_starts_with($code, 'KB') || str_contains($name, 'kb')) {
+        } elseif ($cat === 'KB' || str_starts_with($code, 'KB') || preg_match('/\bkb\b/i', $name)) {
             $candidate = 'images/landing/logo-kb.png';
+        } elseif ($cat === 'DAYCARE' || str_starts_with($code, 'DAY') || str_contains($name, 'daycare') || str_contains($name, 'day care')) {
+            $candidate = 'images/landing/logo-daycare.png';
         }
 
         if ($candidate && file_exists(public_path($candidate))) {
             return asset($candidate);
+        }
+
+        if ($unit?->logo_url) {
+            return $unit->logo_url;
         }
 
         return asset('images/logo.png');

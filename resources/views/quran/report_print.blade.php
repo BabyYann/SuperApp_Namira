@@ -7,7 +7,7 @@
     <style>
         @page {
             size: 215mm 330mm;
-            margin: 12mm 13mm 12mm 13mm;
+            margin: {{ !empty($isPdf) ? '12mm 13mm 12mm 13mm' : '0' }};
         }
 
         * {
@@ -16,6 +16,7 @@
             print-color-adjust: exact !important;
         }
 
+        html,
         body {
             font-family: 'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif;
             font-size: 9.5pt;
@@ -66,10 +67,43 @@
             padding: {{ !empty($isPdf) ? '0' : '12mm 13mm' }};
             box-shadow: {{ !empty($isPdf) ? 'none' : '0 4px 20px rgba(0, 0, 0, 0.14)' }};
             page-break-after: always;
+            break-after: page;
         }
 
         .print-page:last-child {
             page-break-after: auto;
+            break-after: auto;
+        }
+
+        .print-shell {
+            width: 100%;
+            border-collapse: collapse;
+            border: 0;
+        }
+
+        .print-shell > thead,
+        .print-shell > tfoot {
+            display: none;
+        }
+
+        .print-margin-top,
+        .print-margin-bottom {
+            height: 12mm;
+            padding: 0;
+            border: 0;
+        }
+
+        .print-body-cell {
+            padding: 0;
+            border: 0;
+            vertical-align: top;
+        }
+
+        .kop-logo {
+            height: 68px;
+            width: auto;
+            display: inline-block;
+            background: transparent;
         }
 
         .kop-table {
@@ -155,6 +189,15 @@
             width: 100%;
             border-collapse: collapse;
             font-size: 8.8pt;
+        }
+
+        .score-table thead {
+            display: table-header-group;
+        }
+
+        .score-table tbody tr {
+            page-break-inside: avoid;
+            break-inside: avoid;
         }
 
         .score-table th {
@@ -305,8 +348,11 @@
             .no-print {
                 display: none !important;
             }
+            html,
             body {
                 background: #ffffff !important;
+                margin: 0 !important;
+                padding: 0 !important;
             }
             .print-page {
                 width: 100% !important;
@@ -314,6 +360,34 @@
                 margin: 0 !important;
                 padding: 0 !important;
                 box-shadow: none !important;
+                page-break-after: always;
+                break-after: page;
+            }
+            .print-page:last-child {
+                page-break-after: auto;
+                break-after: auto;
+            }
+            .print-shell {
+                width: 100% !important;
+                border-collapse: collapse !important;
+                border: 0 !important;
+            }
+            .print-shell > thead {
+                display: table-header-group !important;
+            }
+            .print-shell > tfoot {
+                display: table-footer-group !important;
+            }
+            .print-margin-top,
+            .print-margin-bottom {
+                height: 12mm !important;
+                padding: 0 !important;
+                border: 0 !important;
+            }
+            .print-body-cell {
+                padding: 0 13mm !important;
+                border: 0 !important;
+                vertical-align: top !important;
             }
         }
     </style>
@@ -352,11 +426,20 @@
 
     @foreach($reports as $report)
     <div class="print-page">
+        @if(empty($isPdf))
+        <table class="print-shell">
+            <thead>
+                <tr><td class="print-margin-top"></td></tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td class="print-body-cell">
+        @endif
         {{-- KOP SURAT 2 LOGO --}}
         <table class="kop-table">
             <tr>
                 <td style="width: 78px; text-align: left;">
-                    <img src="{{ $unitLogoUrl }}" alt="Logo Unit" style="height: 68px; width: auto;">
+                    <img src="{{ $unitLogoUrl }}" alt="Logo Unit" class="kop-logo">
                 </td>
                 <td style="text-align: center; padding: 0 8px 10px 8px;">
                     <div class="kop-title-1">LAPORAN PERKEMBANGAN DAN EVALUASI</div>
@@ -364,7 +447,7 @@
                     <div class="kop-title-2">{{ $schoolName }}</div>
                 </td>
                 <td style="width: 78px; text-align: right;">
-                    <img src="{{ $ummiLogoUrl }}" alt="Logo Ummi" style="height: 68px; width: auto;">
+                    <img src="{{ $ummiLogoUrl }}" alt="Logo Ummi" class="kop-logo">
                 </td>
             </tr>
         </table>
@@ -605,6 +688,15 @@
                 </tr>
             </table>
         </div>
+        @if(empty($isPdf))
+                    </td>
+                </tr>
+            </tbody>
+            <tfoot>
+                <tr><td class="print-margin-bottom"></td></tr>
+            </tfoot>
+        </table>
+        @endif
     </div>
     @endforeach
 </body>
