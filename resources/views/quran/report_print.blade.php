@@ -330,7 +330,7 @@
         }
 
         .sig-space {
-            height: 56px;
+            height: 64px;
             position: relative;
         }
 
@@ -414,10 +414,10 @@
         $kepalaTpqTitle = $setting->kepala_tpq_title ?: ('Kepala TPQ Ummi ' . $unit->name);
         $kepalaSekolah = $setting->kepala_sekolah ?: '-';
         $ttdCfg = $setting->ttd_config ?? [];
-        $tpqW = (int) ($ttdCfg['tpq_width'] ?? 100);
+        $tpqW = (int) ($ttdCfg['tpq_width'] ?? 130);
         $tpqX = (int) ($ttdCfg['tpq_offset_x'] ?? 0);
         $tpqY = (int) ($ttdCfg['tpq_offset_y'] ?? 0);
-        $kepsekW = (int) ($ttdCfg['kepsek_width'] ?? 100);
+        $kepsekW = (int) ($ttdCfg['kepsek_width'] ?? 130);
         $kepsekX = (int) ($ttdCfg['kepsek_offset_x'] ?? 0);
         $kepsekY = (int) ($ttdCfg['kepsek_offset_y'] ?? 0);
         $imgTpq = !empty($isPdf) ? ($ttdTpqSrc ?? null) : $setting?->ttd_kepala_tpq_url;
@@ -670,7 +670,7 @@
                         <div>{{ $kepalaTpqTitle }}</div>
                         <div class="sig-space">
                             @if($imgTpq)
-                                <img src="{{ $imgTpq }}" alt="TTD Kepala TPQ" style="width: {{ $tpqW }}px; max-height: 66px; position: absolute; bottom: {{ -6 - $tpqY }}px; left: 50%; margin-left: {{ -($tpqW / 2) + $tpqX }}px; z-index: 10;">
+                                <img src="{{ $imgTpq }}" alt="TTD Kepala TPQ" style="width: {{ $tpqW }}px; height: auto; max-width: none; position: absolute; bottom: {{ -6 - $tpqY }}px; left: 50%; margin-left: {{ -($tpqW / 2) + $tpqX }}px; z-index: 10;">
                             @endif
                         </div>
                         <div class="sig-name">{{ $kepalaTpq }}</div>
@@ -680,7 +680,7 @@
                         <div>Kepala Sekolah</div>
                         <div class="sig-space">
                             @if($imgKepsek)
-                                <img src="{{ $imgKepsek }}" alt="TTD Kepala Sekolah" style="width: {{ $kepsekW }}px; max-height: 66px; position: absolute; bottom: {{ -6 - $kepsekY }}px; left: 50%; margin-left: {{ -($kepsekW / 2) + $kepsekX }}px; z-index: 10;">
+                                <img src="{{ $imgKepsek }}" alt="TTD Kepala Sekolah" style="width: {{ $kepsekW }}px; height: auto; max-width: none; position: absolute; bottom: {{ -6 - $kepsekY }}px; left: 50%; margin-left: {{ -($kepsekW / 2) + $kepsekX }}px; z-index: 10;">
                             @endif
                         </div>
                         <div class="sig-name">{{ $kepalaSekolah }}</div>

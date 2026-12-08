@@ -963,4 +963,60 @@ class QuranModuleTest extends TestCase
             ->assertSee('images/logo-ummi.png', false)
             ->assertDontSee('sd-black-bg.jpg', false);
     }
+
+    public function test_signature_size_and_position_settings_support_wide_range_without_height_cap(): void
+    {
+        $coordinator = $this->makeUserWithRoles(['koordinator_alquran'], $this->sdUnit->id);
+
+        $this->actingAs($coordinator)
+            ->withSession(['active_unit_id' => $this->sdUnit->id])
+            ->post(route('quran.settings.update'), [
+                'school_name' => 'SD Namira',
+                'ttd_tpq_width' => 280,
+                'ttd_tpq_offset_x' => -15,
+                'ttd_tpq_offset_y' => 12,
+                'ttd_kepsek_width' => 300,
+                'ttd_kepsek_offset_x' => 10,
+                'ttd_kepsek_offset_y' => -18,
+            ])
+            ->assertRedirect();
+
+        $setting = QuranSetting::where('unit_id', $this->sdUnit->id)->firstOrFail();
+        $this->assertEquals(280, $setting->ttd_config['tpq_width']);
+        $this->assertEquals(300, $setting->ttd_config['kepsek_width']);
+
+        $setting->update([
+            'ttd_kepala_tpq' => 'quran/signatures/sample-tpq.png',
+            'ttd_kepala_sekolah' => 'quran/signatures/sample-kepsek.png',
+        ]);
+
+        $kls = Classroom::create([
+            'unit_id' => $this->sdUnit->id,
+            'academic_year_id' => $this->activeYear->id,
+            'name' => '3A',
+            'level' => '3',
+        ]);
+        $student = Student::create([
+            'user_id' => User::factory()->create()->id,
+            'unit_id' => $this->sdUnit->id,
+            'academic_year_id' => $this->activeYear->id,
+            'classroom_id' => $kls->id,
+            'nis' => 'SD992',
+            'full_name' => 'Ahmad Farhan',
+            'gender' => 'L',
+            'status' => 'active',
+        ]);
+
+        $this->actingAs($coordinator)
+            ->withSession(['active_unit_id' => $this->sdUnit->id])
+            ->get(route('quran.reports.print', [
+                'academic_year_id' => $this->activeYear->id,
+                'semester' => 'ganjil',
+                'student_ids' => $student->id,
+            ]))
+            ->assertOk()
+            ->assertSee('width: 280px; height: auto; max-width: none;', false)
+            ->assertSee('width: 300px; height: auto; max-width: none;', false)
+            ->assertDontSee('max-height: 66px', false);
+    }
 }
