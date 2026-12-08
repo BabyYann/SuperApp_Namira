@@ -19,9 +19,9 @@
         html,
         body {
             font-family: 'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif;
-            font-size: 9.5pt;
+            font-size: 10.5pt;
             color: #0f172a;
-            line-height: 1.4;
+            line-height: 1.42;
             margin: 0;
             padding: 0;
             background: {{ !empty($isPdf) ? '#ffffff' : '#e2e8f0' }};
@@ -100,7 +100,7 @@
         }
 
         .kop-logo {
-            height: 68px;
+            height: 74px;
             width: auto;
             display: inline-block;
             background: transparent;
@@ -110,16 +110,16 @@
             width: 100%;
             border-collapse: collapse;
             border-bottom: 3.5px double #1b4332;
-            margin-bottom: 14px;
+            margin-bottom: 12px;
         }
 
         .kop-table td {
             vertical-align: middle;
-            padding-bottom: 10px;
+            padding-bottom: 9px;
         }
 
         .kop-title-1 {
-            font-size: 13.5pt;
+            font-size: 15pt;
             font-weight: bold;
             color: #1b4332;
             margin: 0;
@@ -127,7 +127,7 @@
         }
 
         .kop-title-2 {
-            font-size: 10.5pt;
+            font-size: 11.6pt;
             font-weight: bold;
             color: #1b4332;
             margin: 2px 0 0 0;
@@ -138,13 +138,13 @@
             border-radius: 4px;
             background: #f8fafc;
             padding: 9px 12px;
-            margin-bottom: 14px;
+            margin-bottom: 12px;
         }
 
         .info-table {
             width: 100%;
             border-collapse: collapse;
-            font-size: 9pt;
+            font-size: 10.2pt;
         }
 
         .info-table td {
@@ -154,7 +154,7 @@
 
         .info-label {
             color: #475569;
-            width: 19%;
+            width: 20%;
             white-space: nowrap;
         }
 
@@ -165,22 +165,22 @@
         }
 
         .info-val {
-            width: 29%;
+            width: 28%;
             color: #0f172a;
         }
 
         .section-block {
-            margin-bottom: 13px;
+            margin-bottom: 12px;
         }
 
         .section-bar {
             background: #1b4332;
             color: #ffffff;
-            padding: 5.5px 11px;
+            padding: 6px 11px;
             font-weight: bold;
-            font-size: 9pt;
+            font-size: 10.2pt;
             text-transform: uppercase;
-            letter-spacing: 0.7px;
+            letter-spacing: 0.6px;
             border: 1px solid #1b4332;
             border-left: 4px solid #d4af37;
         }
@@ -188,7 +188,7 @@
         .score-table {
             width: 100%;
             border-collapse: collapse;
-            font-size: 8.8pt;
+            font-size: 10pt;
         }
 
         .score-table thead {
@@ -204,14 +204,14 @@
             background: #23533f;
             color: #ffffff;
             border: 1px solid #1b4332;
-            padding: 5px 7px;
+            padding: 5.5px 7px;
             font-weight: bold;
             text-align: left;
         }
 
         .score-table td {
             border: 1px solid #334155;
-            padding: 4.5px 7px;
+            padding: 5px 7px;
             vertical-align: top;
         }
 
@@ -219,23 +219,23 @@
             background: #d1fae5;
             color: #1b4332;
             font-weight: bold;
-            font-size: 8.5pt;
-            letter-spacing: 0.4px;
+            font-size: 9.8pt;
+            letter-spacing: 0.3px;
             border-left: 3px solid #2d6a4f;
-            padding: 4px 9px;
+            padding: 4.5px 9px;
         }
 
         .narrative {
             font-style: italic;
-            font-size: 8.4pt;
+            font-size: 9.6pt;
             color: #1e293b;
-            line-height: 1.35;
+            line-height: 1.38;
         }
 
         .grade-cell {
             text-align: center;
             font-weight: bold;
-            font-size: 10pt;
+            font-size: 11.5pt;
             vertical-align: middle !important;
         }
 
@@ -253,73 +253,73 @@
             width: 100%;
             border-collapse: collapse;
             border-top: 2px solid #1b4332;
-            margin-bottom: 10px;
+            margin-bottom: 12px;
         }
 
         .id-strip td {
-            padding-top: 5px;
-            font-size: 7.5pt;
+            padding-top: 6px;
+            font-size: 8.8pt;
         }
 
         .note-box {
             border: 1px solid #cbd5e1;
             border-radius: 4px;
-            padding: 8px 11px;
-            margin-bottom: 12px;
+            padding: 10px 13px;
+            margin-bottom: 14px;
         }
 
         .note-title {
-            font-size: 8.6pt;
+            font-size: 10pt;
             font-weight: bold;
             text-transform: uppercase;
             letter-spacing: 0.5px;
             color: #1b4332;
             border-bottom: 1px solid #e2e8f0;
-            padding-bottom: 4px;
-            margin: 0 0 6px 0;
+            padding-bottom: 5px;
+            margin: 0 0 8px 0;
         }
 
         .note-line {
             border-bottom: 1px solid #cbd5e1;
-            height: 18px;
-            margin-bottom: 4px;
+            height: 22px;
+            margin-bottom: 5px;
         }
 
         .legend-wrap {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 18px;
+            margin-bottom: 22px;
         }
 
         .legend-box {
             border: 1px solid #cbd5e1;
             border-radius: 4px;
             background: #f8fafc;
-            padding: 7px 10px;
-            width: 245px;
-            font-size: 8.4pt;
+            padding: 9px 12px;
+            width: 345px;
+            font-size: 9.5pt;
         }
 
         .legend-box h4 {
-            font-size: 8.6pt;
+            font-size: 9.8pt;
             font-weight: bold;
             text-transform: uppercase;
             color: #1b4332;
             border-bottom: 1px solid #cbd5e1;
-            padding-bottom: 3px;
-            margin: 0 0 4px 0;
+            padding-bottom: 4px;
+            margin: 0 0 5px 0;
         }
 
         .legend-box p {
-            margin: 1.5px 0;
+            margin: 2px 0;
         }
 
         .sig-table {
             width: 100%;
             border-collapse: collapse;
             text-align: center;
-            font-size: 9pt;
-            margin-bottom: 18px;
+            font-size: 10.5pt;
+            margin-bottom: 22px;
         }
 
         .sig-table td {
@@ -337,8 +337,8 @@
         .sig-name {
             font-weight: bold;
             border-top: 1px solid #1e293b;
-            padding-top: 3px;
-            width: 185px;
+            padding-top: 4px;
+            width: 210px;
             margin: 0 auto;
             position: relative;
             z-index: 20;
@@ -617,7 +617,7 @@
             <div class="note-box">
                 <div class="note-title">Catatan Guru Al-Qur'an</div>
                 @if(!empty($report['teacher_note']))
-                    <div style="font-size: 9pt; color: #1e293b; line-height: 1.6; white-space: pre-wrap; min-height: 54px;">{{ $report['teacher_note'] }}</div>
+                    <div style="font-size: 10.5pt; color: #1e293b; line-height: 1.65; white-space: pre-wrap; min-height: 60px;">{{ $report['teacher_note'] }}</div>
                 @else
                     <div class="note-line"></div>
                     <div class="note-line"></div>
@@ -635,12 +635,12 @@
                             <p><strong style="color:#1b4332;">B</strong> = Nilai 81 - 90 (Lancar / Cukup Tartil)</p>
                             <p><strong style="color:#1b4332;">C</strong> = Nilai 71 - 80 (Kurang Lancar / Perlu Bimbingan)</p>
                             <p><strong style="color:#dc2626;">D</strong> = Nilai 65 - 70 (Belum Lancar / Mengulang)</p>
-                            <p style="margin-top:4px; padding-top:3px; border-top:1px solid #e2e8f0; font-size:7.6pt; font-style:italic; color:#64748b;">
+                            <p style="margin-top:5px; padding-top:4px; border-top:1px solid #e2e8f0; font-size:8.5pt; font-style:italic; color:#64748b;">
                                 * Hanya materi yang telah dinilai yang ditampilkan
                             </p>
                         </div>
                     </td>
-                    <td style="vertical-align: bottom; text-align: right; font-style: italic; color: #475569; font-size: 9pt;">
+                    <td style="vertical-align: bottom; text-align: right; font-style: italic; color: #475569; font-size: 10.5pt;">
                         {{ $cityName }}, {{ $reportDate }}
                     </td>
                 </tr>
