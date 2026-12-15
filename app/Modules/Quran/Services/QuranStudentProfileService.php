@@ -12,15 +12,20 @@ use Illuminate\Support\Facades\Schema;
 
 class QuranStudentProfileService
 {
+    private static ?bool $hasEnrollmentsTable = null;
+
     public function forStudent(?Student $student, bool $isParentPortal = false): ?array
     {
         if (!$student) {
             return null;
         }
 
-        // Guard against environments where Quran tables aren't migrated yet
-        if (!Schema::hasTable('quran_enrollments')) {
-            return null;
+        // Guard against environments where Quran tables aren't migrated yet (cache positive result per process)
+        if (self::$hasEnrollmentsTable !== true) {
+            if (!Schema::hasTable('quran_enrollments')) {
+                return null;
+            }
+            self::$hasEnrollmentsTable = true;
         }
 
         $unit = $student->relationLoaded('unit') ? $student->unit : $student->unit()->first();
@@ -68,7 +73,7 @@ class QuranStudentProfileService
         }
 
         // Complete promotion / movement timeline across semesters & academic years
-        $histories = QuranLevelHistory::with([
+        $rawHistories = QuranLevelHistory::with([
             'fromLevel',
             'toLevel',
             'fromGroup.teacher',
@@ -79,7 +84,9 @@ class QuranStudentProfileService
             ->where('student_id', $student->id)
             ->orderByDesc('changed_at')
             ->orderByDesc('id')
-            ->get()
+            ->get();
+
+        $histories = $rawHistories
             ->map(fn ($h) => [
                 'id' => $h->id,
                 'change_type' => $h->change_type,
@@ -97,9 +104,9 @@ class QuranStudentProfileService
             ])
             ->values();
 
-        $promotionsTotal = $histories->where('change_type', QuranLevelHistory::TYPE_PROMOTED)->count();
+        $promotionsTotal = $rawHistories->where('change_type', QuranLevelHistory::TYPE_PROMOTED)->count();
         $promotionsActiveYear = $activeYear
-            ? QuranLevelHistory::where('student_id', $student->id)
+            ? $rawHistories
                 ->where('academic_year_id', $activeYear->id)
                 ->where('change_type', QuranLevelHistory::TYPE_PROMOTED)
                 ->count()

@@ -74,7 +74,43 @@ const tabs = computed(() => {
     return list;
 });
 
-const activeTab = ref('bio');
+const getInitialTab = () => {
+    if (typeof window === 'undefined') return 'bio';
+    const param = new URLSearchParams(window.location.search).get('tab');
+    const validIds = tabs.value.map((t) => t.id);
+    return param && validIds.includes(param) ? param : 'bio';
+};
+
+const activeTab = ref(getInitialTab());
+
+const setActiveTab = (tabId) => {
+    if (!tabs.value.some((t) => t.id === tabId)) return;
+    activeTab.value = tabId;
+    if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        if (tabId === 'bio') {
+            url.searchParams.delete('tab');
+        } else {
+            url.searchParams.set('tab', tabId);
+        }
+        window.history.replaceState({}, '', url.toString());
+    }
+};
+
+const studentStatusMeta = computed(() => {
+    const latestStatus = props.classPromotions?.[0]?.status;
+    if (latestStatus === 'graduated') {
+        return { dot: 'bg-sky-500', label: 'Alumni / Lulus' };
+    }
+    if (latestStatus === 'transferred' || latestStatus === 'dropped_out') {
+        return { dot: 'bg-slate-400', label: 'Non-Aktif / Mutasi' };
+    }
+    if (!props.student?.classroom) {
+        return { dot: 'bg-amber-400', label: 'Belum Masuk Kelas' };
+    }
+    return { dot: 'bg-emerald-500', label: 'Siswa Aktif' };
+});
+
 const expandedAssessmentIds = ref(new Set(props.quranProfile?.assessments?.[0]?.id ? [props.quranProfile.assessments[0].id] : []));
 
 const toggleAssessment = (id) => {
@@ -95,9 +131,14 @@ const formatDate = (dateString) => {
 
 const formatPhoneWa = (phone) => {
     if (!phone) return '#';
-    const digits = String(phone).replace(/\D/g, '');
-    const normalized = digits.startsWith('0') ? '62' + digits.slice(1) : digits;
-    return `https://wa.me/${normalized}`;
+    let digits = String(phone).replace(/\D/g, '');
+    if (!digits) return '#';
+    if (digits.startsWith('0')) {
+        digits = '62' + digits.slice(1);
+    } else if (!digits.startsWith('62')) {
+        digits = '62' + digits;
+    }
+    return `https://wa.me/${digits}`;
 };
 
 const homeroomName = computed(() => {
@@ -144,7 +185,7 @@ const openQuranReport = (routeName, assessment) => {
     params.set('academic_year_id', assessment.academic_year_id);
     params.set('semester', assessment.semester);
     params.set('student_ids', String(props.student.id));
-    window.open(`${route(routeName)}?${params.toString()}`, '_blank');
+    window.open(`${route(routeName)}?${params.toString()}`, '_blank', 'noopener,noreferrer');
 };
 </script>
 
@@ -188,7 +229,11 @@ const openQuranReport = (routeName, assessment) => {
                                 {{ student.full_name?.substring(0, 2).toUpperCase() }}
                             </span>
                         </div>
-                        <span class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 ring-2 ring-white" title="Siswa Aktif" />
+                        <span
+                            class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full ring-2 ring-white"
+                            :class="studentStatusMeta.dot"
+                            :title="studentStatusMeta.label"
+                        />
                     </div>
 
                     <!-- Identity + Quick Status Badges -->
@@ -215,7 +260,7 @@ const openQuranReport = (routeName, assessment) => {
                             <button
                                 v-if="quranEnabled"
                                 type="button"
-                                @click="activeTab = 'quran'"
+                                @click="setActiveTab('quran')"
                                 class="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium border transition-colors shrink-0"
                                 :class="quranProfile?.current
                                     ? 'bg-teal-50/80 text-[#00796B] border-teal-200/80 hover:bg-teal-100/70'
@@ -244,7 +289,7 @@ const openQuranReport = (routeName, assessment) => {
                             <button
                                 v-if="quranEnabled"
                                 type="button"
-                                @click="activeTab = 'quran'"
+                                @click="setActiveTab('quran')"
                                 class="sm:hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border"
                                 :class="quranProfile?.current ? 'bg-teal-50 text-[#00796B] border-teal-200/80' : 'bg-slate-50 text-slate-500 border-slate-200/80'"
                             >
@@ -270,15 +315,20 @@ const openQuranReport = (routeName, assessment) => {
 
             <!-- ==================== TAB NAVIGATION RAIL ==================== -->
             <nav
+                role="tablist"
                 aria-label="Tab Profil Siswa"
                 class="flex items-center gap-1 overflow-x-auto scrollbar-none border-b border-slate-200/80 -mx-1 px-1"
             >
                 <button
                     v-for="tab in tabs"
                     :key="tab.id"
+                    :id="`tab-${tab.id}`"
                     type="button"
-                    @click="activeTab = tab.id"
-                    class="group relative inline-flex items-center gap-1.5 px-3 py-2.5 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors"
+                    role="tab"
+                    :aria-selected="activeTab === tab.id"
+                    :aria-controls="`panel-${tab.id}`"
+                    @click="setActiveTab(tab.id)"
+                    class="group relative inline-flex items-center gap-1.5 px-3 py-2.5 text-xs sm:text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                     :class="activeTab === tab.id ? 'text-[#00796B]' : 'text-slate-500 hover:text-slate-800'"
                 >
                     <component
@@ -298,7 +348,7 @@ const openQuranReport = (routeName, assessment) => {
             <!-- ==================== TAB PANELS ==================== -->
             <Transition name="s-panel" mode="out-in">
                 <!-- TAB 1: BIODATA & KELUARGA -->
-                <div v-if="activeTab === 'bio'" key="bio" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div v-if="activeTab === 'bio'" id="panel-bio" role="tabpanel" aria-labelledby="tab-bio" key="bio" class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <section class="bg-white rounded-2xl sm:rounded-xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden">
                         <div class="px-4 sm:px-5 py-3 border-b border-slate-100 flex items-center gap-2">
                             <IdentificationIcon class="w-4 h-4 text-[#00796B]" />
@@ -341,6 +391,7 @@ const openQuranReport = (routeName, assessment) => {
                                     v-if="student.parent_phone"
                                     :href="formatPhoneWa(student.parent_phone)"
                                     target="_blank"
+                                    rel="noopener noreferrer"
                                     class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white border border-teal-200/80 text-xs font-medium text-[#00796B] hover:bg-teal-50 transition-colors tabular-nums"
                                 >
                                     <PhoneIcon class="w-3.5 h-3.5" />
@@ -356,6 +407,7 @@ const openQuranReport = (routeName, assessment) => {
                                     v-if="student.guardian_phone"
                                     :href="formatPhoneWa(student.guardian_phone)"
                                     target="_blank"
+                                    rel="noopener noreferrer"
                                     class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white border border-teal-200/80 text-xs font-medium text-[#00796B] hover:bg-teal-50 transition-colors tabular-nums"
                                 >
                                     <PhoneIcon class="w-3.5 h-3.5" />
@@ -367,7 +419,7 @@ const openQuranReport = (routeName, assessment) => {
                 </div>
 
                 <!-- TAB 2: AKADEMIK & KEHADIRAN -->
-                <div v-else-if="activeTab === 'academic'" key="academic" class="space-y-4">
+                <div v-else-if="activeTab === 'academic'" id="panel-academic" role="tabpanel" aria-labelledby="tab-academic" key="academic" class="space-y-4">
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <!-- Academic Identity -->
                         <section class="bg-white rounded-2xl sm:rounded-xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden">
@@ -478,7 +530,7 @@ const openQuranReport = (routeName, assessment) => {
                 </div>
 
                 <!-- ==================== TAB 3: PROGRAM AL-QUR'AN (UMMI) ==================== -->
-                <div v-else-if="activeTab === 'quran' && quranEnabled" key="quran" class="space-y-4">
+                <div v-else-if="activeTab === 'quran' && quranEnabled" id="panel-quran" role="tabpanel" aria-labelledby="tab-quran" key="quran" class="space-y-4">
                     <!-- Current Ummi Status Card -->
                     <section class="bg-white rounded-2xl sm:rounded-xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] p-4 sm:p-5">
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
@@ -689,7 +741,7 @@ const openQuranReport = (routeName, assessment) => {
                 </div>
 
                 <!-- ==================== TAB 4: EKSTRAKURIKULER & BK ==================== -->
-                <div v-else-if="activeTab === 'activities'" key="activities" class="space-y-4">
+                <div v-else-if="activeTab === 'activities'" id="panel-activities" role="tabpanel" aria-labelledby="tab-activities" key="activities" class="space-y-4">
                     <!-- Extracurriculars -->
                     <section class="bg-white rounded-2xl sm:rounded-xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] overflow-hidden">
                         <div class="px-4 sm:px-5 py-3 border-b border-slate-100 flex items-center justify-between">
@@ -806,7 +858,7 @@ const openQuranReport = (routeName, assessment) => {
                 </div>
 
                 <!-- ==================== TAB 5: KEUANGAN (STRICTLY ROLE-GATED) ==================== -->
-                <div v-else-if="activeTab === 'finance' && canViewFinance" key="finance" class="space-y-4">
+                <div v-else-if="activeTab === 'finance' && canViewFinance" id="panel-finance" role="tabpanel" aria-labelledby="tab-finance" key="finance" class="space-y-4">
                     <div class="bg-white rounded-2xl sm:rounded-xl border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.03)] grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/70">
                         <div class="p-4">
                             <div class="text-xs text-slate-500 font-medium">Total Tunggakan</div>
@@ -845,7 +897,7 @@ const openQuranReport = (routeName, assessment) => {
                                         <div class="text-[11px] text-slate-400">Jatuh tempo: {{ formatDate(bill.due_date) }}</div>
                                     </div>
                                     <div class="text-right shrink-0">
-                                        <div class="text-xs sm:text-[13px] font-semibold text-rose-600 tabular-nums">Rp {{ (bill.final_amount - bill.paid_amount).toLocaleString('id-ID') }}</div>
+                                        <div class="text-xs sm:text-[13px] font-semibold text-rose-600 tabular-nums">Rp {{ Math.max(0, Number(bill.final_amount || 0) - Number(bill.paid_amount || 0)).toLocaleString('id-ID') }}</div>
                                         <span class="text-[10px] font-medium text-slate-500">{{ bill.paid_amount > 0 ? 'Sebagian' : 'Belum Bayar' }}</span>
                                     </div>
                                 </div>

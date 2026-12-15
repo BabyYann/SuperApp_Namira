@@ -7,6 +7,10 @@ const props = defineProps({
         type: [Array, Object],
         default: () => [],
     },
+    preserveScroll: {
+        type: Boolean,
+        default: false,
+    },
 });
 
 const formattedLinks = computed(() => {
@@ -27,7 +31,7 @@ const navigate = (url) => {
     const relativeUrl = url.replace(/^https?:\/\/[^\/]+/, '');
     router.get(relativeUrl, {}, {
         preserveState: true,
-        preserveScroll: true,
+        preserveScroll: props.preserveScroll,
     });
 };
 </script>

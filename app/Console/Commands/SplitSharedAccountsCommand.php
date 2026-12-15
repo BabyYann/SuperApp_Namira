@@ -284,7 +284,11 @@ class SplitSharedAccountsCommand extends Command
 
         foreach ($rows as $row) {
             unset($row['_student']);
-            fputcsv($fh, array_values($row));
+            $sanitized = array_map(function ($val) {
+                $str = (string) ($val ?? '');
+                return ($str !== '' && preg_match('/^[=+\-@\t\r]/', $str)) ? "'" . $str : $str;
+            }, array_values($row));
+            fputcsv($fh, $sanitized);
         }
 
         fclose($fh);

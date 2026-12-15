@@ -13,13 +13,14 @@ import InputError from '@/Components/InputError.vue';
 import PrimaryButton from '@/Components/PrimaryButton.vue';
 import Pagination from '@/Components/Pagination.vue';
 import { 
-    MagnifyingGlassIcon, FunnelIcon, ArrowPathIcon, ArrowUpTrayIcon, 
+    MagnifyingGlassIcon, FunnelIcon, ArrowPathIcon, ArrowUpTrayIcon, ArrowDownTrayIcon,
     PlusIcon, UserIcon, EnvelopeIcon, EyeIcon, PencilSquareIcon, 
     TrashIcon, CameraIcon, ExclamationTriangleIcon,
     DocumentTextIcon, ArrowPathRoundedSquareIcon,
-    ArrowLeftIcon, AcademicCapIcon,
+    ArrowLeftIcon, AcademicCapIcon, PhoneIcon,
     SparklesIcon, BuildingOffice2Icon, XMarkIcon,
-    AdjustmentsHorizontalIcon, ChevronRightIcon, UserGroupIcon
+    AdjustmentsHorizontalIcon, ChevronRightIcon, UserGroupIcon,
+    ArrowsRightLeftIcon, CalendarDaysIcon
 } from '@heroicons/vue/24/outline';
 import { compressImageFile } from '@/Utils/imageCompressor';
 
@@ -63,13 +64,30 @@ const searchQuery = ref(props.filters?.search || '');
 const genderFilter = ref(props.filters?.gender || '');
 const classFilter = ref(props.filters?.classroom_id ? String(props.filters.classroom_id) : '');
 const yearFilter = ref(props.filters?.academic_year_id ? String(props.filters.academic_year_id) : '');
+const sortFilter = ref(props.filters?.sort || 'name_asc');
 const activeScope = ref(props.activeScope || (props.isHomeroom ? 'homeroom' : 'all'));
 const showFilter = ref(Boolean(
     props.filters?.gender ||
     props.filters?.academic_year_id ||
+    (props.filters?.sort && props.filters.sort !== 'name_asc') ||
     (props.activeScope !== 'homeroom' && props.filters?.classroom_id)
 ));
+const showExportMenu = ref(false);
+const exportMenuRef = ref(null);
 let isSyncingFromProps = false;
+
+// Bulk Selection State
+const selectedStudentIds = ref([]);
+const bulkTargetClassroomId = ref('');
+const bulkTargetYearId = ref('');
+const bulkMoveForm = useForm({
+    student_ids: [],
+    classroom_id: null,
+});
+const bulkYearForm = useForm({
+    student_ids: [],
+    academic_year_id: '',
+});
 
 const toggleFilter = () => {
     showFilter.value = !showFilter.value;
@@ -151,6 +169,7 @@ const performSearch = debounce(() => {
             classroom_id: activeScope.value === 'homeroom' && props.homeroomClass ? props.homeroomClass.id : classFilter.value,
             academic_year_id: yearFilter.value,
             scope: activeScope.value,
+            sort: sortFilter.value,
         }, 
         { 
             preserveState: true, 
@@ -160,7 +179,23 @@ const performSearch = debounce(() => {
     );
 }, 300);
 
-watch([searchQuery, genderFilter, classFilter, yearFilter], () => {
+const buildExportUrl = (format = 'xlsx') => {
+    const params = new URLSearchParams();
+    params.set('format', format);
+    if (searchQuery.value) params.set('search', searchQuery.value);
+    if (genderFilter.value) params.set('gender', genderFilter.value);
+    const effectiveClassroomId = activeScope.value === 'homeroom' && props.homeroomClass
+        ? props.homeroomClass.id
+        : classFilter.value;
+    if (effectiveClassroomId) params.set('classroom_id', String(effectiveClassroomId));
+    if (yearFilter.value) params.set('academic_year_id', String(yearFilter.value));
+    if (activeScope.value) params.set('scope', activeScope.value);
+    if (sortFilter.value) params.set('sort', sortFilter.value);
+    if (props.activeUnit?.id) params.set('unit_id', String(props.activeUnit.id));
+    return `${route('yayasan.students.export')}?${params.toString()}`;
+};
+
+watch([searchQuery, genderFilter, classFilter, yearFilter, sortFilter], () => {
     if (isSyncingFromProps) return;
     // If Walas explicitly picks another class on desktop, switch scope to 'all' so the filter takes effect
     if (
@@ -183,6 +218,7 @@ watch(
         genderFilter.value = newFilters?.gender || '';
         classFilter.value = newFilters?.classroom_id ? String(newFilters.classroom_id) : '';
         yearFilter.value = newFilters?.academic_year_id ? String(newFilters.academic_year_id) : '';
+        sortFilter.value = newFilters?.sort || 'name_asc';
         activeScope.value = newScope || (props.isHomeroom ? 'homeroom' : 'all');
         setTimeout(() => {
             isSyncingFromProps = false;
@@ -190,6 +226,68 @@ watch(
     },
     { deep: true }
 );
+
+watch(
+    () => props.students?.data,
+    () => {
+        selectedStudentIds.value = [];
+    }
+);
+
+// Row Selection Helpers
+const pageStudentIds = computed(() => (props.students?.data || []).map((s) => s.id));
+
+const allPageSelected = computed(() => {
+    if (pageStudentIds.value.length === 0) return false;
+    return pageStudentIds.value.every((id) => selectedStudentIds.value.includes(id));
+});
+
+const toggleSelectAll = () => {
+    if (allPageSelected.value) {
+        selectedStudentIds.value = [];
+    } else {
+        selectedStudentIds.value = [...pageStudentIds.value];
+    }
+};
+
+const toggleSelectStudent = (studentId) => {
+    const idx = selectedStudentIds.value.indexOf(studentId);
+    if (idx === -1) {
+        selectedStudentIds.value = [...selectedStudentIds.value, studentId];
+    } else {
+        selectedStudentIds.value = selectedStudentIds.value.filter((id) => id !== studentId);
+    }
+};
+
+const clearSelection = () => {
+    selectedStudentIds.value = [];
+    bulkTargetClassroomId.value = '';
+    bulkTargetYearId.value = '';
+};
+
+const submitBulkMoveClassroom = () => {
+    if (selectedStudentIds.value.length === 0 || !bulkTargetClassroomId.value || bulkMoveForm.processing) return;
+    bulkMoveForm.student_ids = [...selectedStudentIds.value];
+    bulkMoveForm.classroom_id = bulkTargetClassroomId.value === '__none__' ? null : Number(bulkTargetClassroomId.value);
+    bulkMoveForm.post(route('yayasan.students.bulk-move-classroom'), {
+        preserveScroll: true,
+        onSuccess: () => {
+            clearSelection();
+        },
+    });
+};
+
+const submitBulkUpdateYear = () => {
+    if (selectedStudentIds.value.length === 0 || !bulkTargetYearId.value || bulkYearForm.processing) return;
+    bulkYearForm.student_ids = [...selectedStudentIds.value];
+    bulkYearForm.academic_year_id = Number(bulkTargetYearId.value);
+    bulkYearForm.post(route('yayasan.students.bulk-update-year'), {
+        preserveScroll: true,
+        onSuccess: () => {
+            clearSelection();
+        },
+    });
+};
 
 const switchScope = (scope) => {
     if (activeScope.value === scope) return;
@@ -243,6 +341,7 @@ const resetFilter = () => {
     genderFilter.value = '';
     classFilter.value = '';
     yearFilter.value = '';
+    sortFilter.value = 'name_asc';
     searchQuery.value = '';
     if (props.isHomeroom) {
         activeScope.value = 'homeroom';
@@ -262,7 +361,7 @@ const activeFilterCount = computed(() => {
 });
 
 const hasActiveFilters = computed(() => {
-    return Boolean(searchQuery.value || activeFilterCount.value > 0);
+    return Boolean(searchQuery.value || activeFilterCount.value > 0 || (sortFilter.value && sortFilter.value !== 'name_asc'));
 });
 
 const revokePhotoPreview = () => {
@@ -316,7 +415,8 @@ const closeModal = () => {
 
 const handleKeydown = (e) => {
     if (e.key !== 'Escape') return;
-    if (showModal.value) closeModal();
+    if (showExportMenu.value) showExportMenu.value = false;
+    else if (showModal.value) closeModal();
     else if (showImportModal.value) showImportModal.value = false;
     else if (showVaImportModal.value) showVaImportModal.value = false;
     else if (showExcelImportModal.value) showExcelImportModal.value = false;
@@ -324,12 +424,20 @@ const handleKeydown = (e) => {
     else if (showMobileFilterSheet.value) showMobileFilterSheet.value = false;
 };
 
+const handleOutsideClick = (e) => {
+    if (showExportMenu.value && exportMenuRef.value && !exportMenuRef.value.contains(e.target)) {
+        showExportMenu.value = false;
+    }
+};
+
 onMounted(() => {
     window.addEventListener('keydown', handleKeydown);
+    window.addEventListener('click', handleOutsideClick);
 });
 
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', handleKeydown);
+    window.removeEventListener('click', handleOutsideClick);
     revokePhotoPreview();
 });
 
@@ -886,10 +994,42 @@ const submitExcelImport = () => {
                                 class="w-full px-3 py-2 rounded-xl text-xs font-bold bg-slate-50 border border-slate-200 text-slate-800 focus:ring-teal-500 focus:border-teal-500"
                             >
                                 <option value="">Semua Tahun Ajaran</option>
-                                <option v-for="yr in academicYears" :key="yr.id" :value="yr.id">
+                                <option v-for="yr in academicYears" :key="yr.id" :value="String(yr.id)">
                                     {{ yr.name }} {{ yr.is_active ? '(Aktif)' : '' }}
                                 </option>
                             </select>
+                        </div>
+
+                        <!-- Filter: Urutkan -->
+                        <div class="space-y-2">
+                            <label class="text-xs font-black text-slate-700 uppercase tracking-wider">Urutkan</label>
+                            <select 
+                                v-model="sortFilter" 
+                                class="w-full px-3 py-2 rounded-xl text-xs font-bold bg-slate-50 border border-slate-200 text-slate-800 focus:ring-teal-500 focus:border-teal-500"
+                            >
+                                <option value="name_asc">Nama A–Z</option>
+                                <option value="name_desc">Nama Z–A</option>
+                                <option value="newest">Terbaru Ditambahkan</option>
+                                <option value="nis_asc">NIS (Urut Kecil ke Besar)</option>
+                            </select>
+                        </div>
+
+                        <!-- Export Quick Actions (Mobile) -->
+                        <div class="pt-1 flex items-center gap-2">
+                            <a
+                                :href="buildExportUrl('xlsx')"
+                                class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-xs font-bold active:scale-95 transition"
+                            >
+                                <ArrowDownTrayIcon class="w-4 h-4" />
+                                <span>Export Excel</span>
+                            </a>
+                            <a
+                                :href="buildExportUrl('csv')"
+                                class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold active:scale-95 transition"
+                            >
+                                <ArrowDownTrayIcon class="w-4 h-4" />
+                                <span>Export CSV</span>
+                            </a>
                         </div>
 
                         <!-- Action Sheet Footer -->
@@ -992,6 +1132,41 @@ const submitExcelImport = () => {
                         </span>
                     </button>
 
+                    <!-- Export Dropdown (All Viewing Roles; server masks VA/biodata per role) -->
+                    <div ref="exportMenuRef" class="relative shrink-0">
+                        <button
+                            type="button"
+                            @click.stop="showExportMenu = !showExportMenu"
+                            :aria-expanded="showExportMenu"
+                            class="px-4 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-2xl text-sm font-bold hover:bg-slate-50 hover:border-slate-300 transition-all flex items-center justify-center gap-2 active:scale-95 h-[46px] cursor-pointer"
+                            title="Export Data Siswa Sesuai Filter"
+                        >
+                            <ArrowDownTrayIcon class="w-5 h-5 text-teal-700" />
+                            <span class="hidden lg:inline">Export</span>
+                        </button>
+                        <div
+                            v-if="showExportMenu"
+                            class="absolute right-0 mt-2 w-48 bg-white rounded-2xl shadow-xl border border-slate-200/90 py-1.5 z-40"
+                        >
+                            <a
+                                :href="buildExportUrl('xlsx')"
+                                @click="showExportMenu = false"
+                                class="flex items-center gap-2.5 px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 transition-colors"
+                            >
+                                <ArrowDownTrayIcon class="w-4 h-4 text-emerald-600" />
+                                <span>Export Excel (.xlsx)</span>
+                            </a>
+                            <a
+                                :href="buildExportUrl('csv')"
+                                @click="showExportMenu = false"
+                                class="flex items-center gap-2.5 px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+                            >
+                                <DocumentTextIcon class="w-4 h-4 text-slate-500" />
+                                <span>Export CSV (.csv)</span>
+                            </a>
+                        </div>
+                    </div>
+
                     <!-- Import & Management Buttons (Only for canManage / canEditVa) -->
                     <template v-if="canManage || canEditVa">
                         <!-- Import VA Button (Strictly Finance/Admin roles) -->
@@ -1051,9 +1226,87 @@ const submitExcelImport = () => {
                             <option v-for="cls in classrooms" :key="cls.id" :value="String(cls.id)">{{ cls.name }}</option>
                         </select>
                     </div>
+                    <div class="flex items-center gap-2">
+                        <label for="desktop-sort-filter" class="text-xs font-bold text-slate-600 uppercase tracking-wide">Urutkan:</label>
+                        <select id="desktop-sort-filter" v-model="sortFilter" class="px-3 py-1.5 rounded-xl text-sm border-slate-200 text-slate-800 focus:border-namira-teal focus:ring-namira-teal bg-slate-50/70">
+                            <option value="name_asc">Nama A–Z</option>
+                            <option value="name_desc">Nama Z–A</option>
+                            <option value="newest">Terbaru</option>
+                            <option value="nis_asc">NIS</option>
+                        </select>
+                    </div>
                     <button v-if="hasActiveFilters" type="button" @click="resetFilter" class="ml-auto px-3 py-1.5 rounded-xl text-xs text-rose-600 bg-rose-50 hover:bg-rose-100 font-bold transition-colors cursor-pointer">
                         Reset Filter
                     </button>
+                </div>
+
+                <!-- Contextual Bulk Actions Bar (Admin Only) -->
+                <div
+                    v-if="canManage && selectedStudentIds.length > 0"
+                    class="px-5 py-3.5 bg-teal-50/90 border border-teal-200 rounded-2xl shadow-xs flex flex-wrap items-center justify-between gap-3"
+                >
+                    <div class="flex items-center gap-2.5">
+                        <span class="inline-flex items-center justify-center px-2.5 py-1 rounded-xl bg-namira-teal text-white text-xs font-extrabold tabular-nums">
+                            {{ selectedStudentIds.length }}
+                        </span>
+                        <span class="text-sm font-bold text-teal-950">siswa dipilih</span>
+                        <button
+                            type="button"
+                            @click="clearSelection"
+                            class="text-xs font-bold text-teal-700 hover:text-teal-900 underline cursor-pointer ml-1"
+                        >
+                            Batal Pilih
+                        </button>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2.5">
+                        <!-- Bulk Move Classroom -->
+                        <div class="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-teal-200/80">
+                            <select
+                                v-model="bulkTargetClassroomId"
+                                aria-label="Pilih kelas tujuan untuk pindah massal"
+                                class="text-xs font-semibold text-slate-700 border-0 bg-transparent focus:ring-0 py-1.5 pl-2.5 pr-7"
+                            >
+                                <option value="">Pindah ke Kelas...</option>
+                                <option value="__none__">Keluarkan dari Kelas</option>
+                                <option v-for="cls in classrooms" :key="'bulk-cls-'+cls.id" :value="String(cls.id)">
+                                    Kelas {{ cls.name }}
+                                </option>
+                            </select>
+                            <button
+                                type="button"
+                                @click="submitBulkMoveClassroom"
+                                :disabled="!bulkTargetClassroomId || bulkMoveForm.processing"
+                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-namira-teal hover:bg-teal-700 text-white text-xs font-bold transition disabled:opacity-40 cursor-pointer"
+                            >
+                                <ArrowsRightLeftIcon class="w-3.5 h-3.5" />
+                                <span>{{ bulkMoveForm.processing ? 'Memproses...' : 'Pindah' }}</span>
+                            </button>
+                        </div>
+
+                        <!-- Bulk Update Academic Year -->
+                        <div v-if="academicYears?.length" class="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-teal-200/80">
+                            <select
+                                v-model="bulkTargetYearId"
+                                aria-label="Pilih tahun ajaran untuk update massal"
+                                class="text-xs font-semibold text-slate-700 border-0 bg-transparent focus:ring-0 py-1.5 pl-2.5 pr-7"
+                            >
+                                <option value="">Update Tahun Ajaran...</option>
+                                <option v-for="yr in academicYears" :key="'bulk-yr-'+yr.id" :value="String(yr.id)">
+                                    {{ yr.name }} {{ yr.is_active ? '(Aktif)' : '' }}
+                                </option>
+                            </select>
+                            <button
+                                type="button"
+                                @click="submitBulkUpdateYear"
+                                :disabled="!bulkTargetYearId || bulkYearForm.processing"
+                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition disabled:opacity-40 cursor-pointer"
+                            >
+                                <CalendarDaysIcon class="w-3.5 h-3.5" />
+                                <span>{{ bulkYearForm.processing ? 'Memproses...' : 'Terapkan' }}</span>
+                            </button>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Main Content Container -->
@@ -1063,17 +1316,28 @@ const submitExcelImport = () => {
                         <table class="w-full text-sm text-left">
                             <thead class="text-xs text-slate-500 uppercase bg-slate-50/90 border-b border-slate-200/80">
                                 <tr>
-                                    <th scope="col" class="px-6 py-4 font-extrabold tracking-wider">Siswa</th>
-                                    <th scope="col" class="px-6 py-4 font-extrabold tracking-wider">Identitas</th>
-                                    <th scope="col" class="px-6 py-4 font-extrabold tracking-wider">L/P</th>
-                                    <th scope="col" class="px-6 py-4 font-extrabold tracking-wider">Kelas</th>
-                                    <th scope="col" class="px-6 py-4 font-extrabold tracking-wider text-right">Aksi</th>
+                                    <th v-if="canManage" scope="col" class="pl-5 pr-2 py-4 w-10">
+                                        <input
+                                            type="checkbox"
+                                            :checked="allPageSelected"
+                                            @change="toggleSelectAll"
+                                            :disabled="students.data.length === 0"
+                                            aria-label="Pilih semua siswa di halaman ini"
+                                            class="w-4 h-4 rounded border-slate-300 text-namira-teal focus:ring-namira-teal cursor-pointer"
+                                        />
+                                    </th>
+                                    <th scope="col" class="px-5 py-4 font-extrabold tracking-wider">Siswa</th>
+                                    <th scope="col" class="px-5 py-4 font-extrabold tracking-wider">Identitas</th>
+                                    <th scope="col" class="px-5 py-4 font-extrabold tracking-wider">L/P</th>
+                                    <th scope="col" class="px-5 py-4 font-extrabold tracking-wider">Kelas</th>
+                                    <th scope="col" class="px-5 py-4 font-extrabold tracking-wider">Kontak Ortu</th>
+                                    <th scope="col" class="px-5 py-4 font-extrabold tracking-wider text-right">Aksi</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-slate-100 transition-opacity" :class="isLoading ? 'opacity-60 pointer-events-none' : ''">
                                 <!-- Empty State -->
                                 <tr v-if="students.data.length === 0">
-                                    <td colspan="5" class="px-6 py-12 text-center text-slate-500">
+                                    <td :colspan="canManage ? 7 : 6" class="px-6 py-12 text-center text-slate-500">
                                         <div class="flex flex-col items-center justify-center p-6">
                                              <div class="bg-teal-50 p-5 rounded-full mb-4">
                                                 <UserIcon class="w-10 h-10 text-teal-500" />
@@ -1098,8 +1362,22 @@ const submitExcelImport = () => {
                                     </td>
                                 </tr>
 
-                                <tr v-for="student in students.data" :key="student.id" class="group hover:bg-teal-50/35 transition-colors">
-                                    <td class="px-6 py-4">
+                                <tr
+                                    v-for="student in students.data"
+                                    :key="student.id"
+                                    class="group hover:bg-teal-50/35 transition-colors"
+                                    :class="selectedStudentIds.includes(student.id) ? 'bg-teal-50/50' : ''"
+                                >
+                                    <td v-if="canManage" class="pl-5 pr-2 py-4 w-10">
+                                        <input
+                                            type="checkbox"
+                                            :checked="selectedStudentIds.includes(student.id)"
+                                            @change="toggleSelectStudent(student.id)"
+                                            :aria-label="`Pilih ${student.full_name}`"
+                                            class="w-4 h-4 rounded border-slate-300 text-namira-teal focus:ring-namira-teal cursor-pointer"
+                                        />
+                                    </td>
+                                    <td class="px-5 py-4">
                                         <div class="flex items-center gap-3.5">
                                             <div
                                                 class="w-11 h-11 rounded-full flex-shrink-0 overflow-hidden border-2 border-white shadow-xs flex items-center justify-center text-xs font-extrabold"
@@ -1122,20 +1400,20 @@ const submitExcelImport = () => {
                                             </div>
                                         </div>
                                     </td>
-                                    <td class="px-6 py-4">
+                                    <td class="px-5 py-4">
                                         <div class="flex flex-col gap-0.5">
                                             <div class="text-xs font-mono text-slate-500">NIS: <span class="font-bold text-slate-800">{{ student.nis || '-' }}</span></div>
                                             <div class="text-xs font-mono text-slate-500">NISN: <span class="font-bold text-slate-800">{{ student.nisn || '-' }}</span></div>
                                             <div v-if="canViewFinance && student.va_number" class="text-[11px] font-mono text-teal-700">VA: <span class="font-bold">{{ student.va_number }}</span></div>
                                         </div>
                                     </td>
-                                    <td class="px-6 py-4">
+                                    <td class="px-5 py-4">
                                         <span class="px-3 py-1 text-[11px] font-extrabold uppercase rounded-full border" 
                                               :class="student.gender === 'L' ? 'bg-sky-50 text-sky-700 border-sky-200/80' : 'bg-pink-50 text-pink-700 border-pink-200/80'">
                                             {{ student.gender === 'L' ? 'Laki-laki' : 'Perempuan' }}
                                         </span>
                                     </td>
-                                    <td class="px-6 py-4">
+                                    <td class="px-5 py-4">
                                         <div v-if="student.classroom" class="flex flex-col">
                                              <span class="font-bold text-slate-700 text-xs bg-slate-100 px-2.5 py-1 rounded-lg w-fit border border-slate-200/80">{{ student.classroom.name }}</span>
                                              <span class="text-xs text-teal-700 font-semibold mt-1">
@@ -1144,7 +1422,26 @@ const submitExcelImport = () => {
                                         </div>
                                         <span v-else class="text-xs text-slate-400 italic">Belum Masuk Kelas</span>
                                     </td>
-                                    <td class="px-6 py-4 text-right">
+                                    <td class="px-5 py-4">
+                                        <div class="flex flex-col gap-1 min-w-[130px]">
+                                            <span class="text-xs font-semibold text-slate-700 truncate max-w-[170px]" :title="student.parent_name || student.guardian_name || ''">
+                                                {{ student.parent_name || student.guardian_name || '-' }}
+                                            </span>
+                                            <a
+                                                v-if="student.parent_phone || student.guardian_phone"
+                                                :href="formatWhatsappLink(student.parent_phone || student.guardian_phone, student.full_name)"
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                class="inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200/70 text-[11px] font-bold transition-colors tabular-nums"
+                                                title="Hubungi Orang Tua/Wali via WhatsApp"
+                                            >
+                                                <PhoneIcon class="w-3 h-3 shrink-0" />
+                                                <span>{{ student.parent_phone || student.guardian_phone }}</span>
+                                            </a>
+                                            <span v-else class="text-[11px] text-slate-400 italic">Belum ada HP</span>
+                                        </div>
+                                    </td>
+                                    <td class="px-5 py-4 text-right">
                                         <div class="flex justify-end items-center gap-1.5">
                                             <Link
                                                 :href="route('yayasan.students.show', student.id)"
@@ -1370,7 +1667,16 @@ const submitExcelImport = () => {
                                 <XMarkIcon class="w-5 h-5" />
                             </button>
                         </div>
-                        <p class="text-sm text-gray-500 mb-6">Upload file CSV (pemisah koma atau titik koma) dengan header: <br><code class="bg-gray-100 px-1.5 py-0.5 rounded text-gray-800">Nama, Email, NIS, NISN, Gender</code></p>
+                        <p class="text-sm text-gray-500 mb-3">Upload file CSV (pemisah koma atau titik koma) dengan header: <br><code class="bg-gray-100 px-1.5 py-0.5 rounded text-gray-800">Nama, Email, NIS, NISN, Gender</code></p>
+                        <div class="mb-5">
+                            <a
+                                :href="route('yayasan.students.import-template', { type: 'csv' })"
+                                class="inline-flex items-center gap-1.5 text-xs font-bold text-namira-teal hover:text-teal-800 underline"
+                            >
+                                <ArrowDownTrayIcon class="w-4 h-4" />
+                                <span>Unduh Template CSV</span>
+                            </a>
+                        </div>
                         
                         <form @submit.prevent="submitImport">
                             <div class="mb-6">
@@ -1442,11 +1748,20 @@ const submitExcelImport = () => {
                         </div>
                         <p class="text-sm text-gray-500 mb-6 pl-12 line-clamp-2">Upload file CSV berisi pasangan NIS dan Nomor VA untuk update data siswa secara massal.</p>
                         
-                        <div class="bg-gray-50 rounded-xl p-4 mb-6 border border-gray-100 text-xs font-mono text-gray-600">
-                            Format CSV: <span class="font-bold text-gray-900">NIS, VA_NUMBER</span>
-                            <br>Contoh: <br>
-                            1001, 988001001<br>
-                            1002, 988001002
+                        <div class="bg-gray-50 rounded-xl p-4 mb-5 border border-gray-100 text-xs font-mono text-gray-600 flex items-start justify-between gap-3">
+                            <div>
+                                Format CSV: <span class="font-bold text-gray-900">NIS, VA_NUMBER</span>
+                                <br>Contoh: <br>
+                                1001, 988001001<br>
+                                1002, 988001002
+                            </div>
+                            <a
+                                :href="route('yayasan.students.import-template', { type: 'va' })"
+                                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-sans font-bold text-[11px] shrink-0 transition-colors"
+                            >
+                                <ArrowDownTrayIcon class="w-3.5 h-3.5" />
+                                <span>Template VA</span>
+                            </a>
                         </div>
 
                         <form @submit.prevent="submitVaImport">
@@ -1497,8 +1812,17 @@ const submitExcelImport = () => {
                         </div>
                         <p class="text-sm text-gray-500 mb-6 pl-12">Upload file Excel (.xlsx) - siswa akan otomatis masuk ke tahun ajaran aktif.</p>
                         
-                        <div class="bg-gray-50 rounded-xl p-4 mb-6 border border-gray-100 text-xs font-mono text-gray-600">
-                            Format: <span class="font-bold text-gray-900">Nama, Email, NIS, NISN, Gender (L/P)</span>
+                        <div class="bg-gray-50 rounded-xl p-4 mb-5 border border-gray-100 text-xs font-mono text-gray-600 flex items-center justify-between gap-3">
+                            <div>
+                                Format: <span class="font-bold text-gray-900">Nama, Email, NIS, NISN, Gender (L/P)</span>
+                            </div>
+                            <a
+                                :href="route('yayasan.students.import-template', { type: 'excel' })"
+                                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-sans font-bold text-[11px] shrink-0 transition-colors"
+                            >
+                                <ArrowDownTrayIcon class="w-3.5 h-3.5" />
+                                <span>Template Excel</span>
+                            </a>
                         </div>
 
                         <form @submit.prevent="submitExcelImport">

@@ -575,7 +575,7 @@ const isRouteActive = (pattern) => {
                         </div>
 
                         <!-- 1. AKADEMIK & KURIKULUM -->
-                        <div v-if="!isDaycare && (isTeacher || isGlobalAdmin || hasRole(['teacher', 'wali_kelas', 'koordinator_kurikulum', 'admin_unit', 'kepala_sekolah']))" class="space-y-3 bg-slate-50/70 rounded-3xl p-3.5 sm:p-4 border border-slate-200/60">
+                        <div v-if="!isDaycare && (isTeacher || isGlobalAdmin || hasRole(['teacher', 'wali_kelas', 'koordinator_kurikulum', 'koordinator_kesiswaan', 'koordinator_alquran', 'guru_alquran', 'bk', 'counseling', 'admin_unit', 'kepala_sekolah', 'staff_unit', 'finance', 'staff_admin_keuangan', 'pembina_yayasan', 'pengawas_yayasan']))" class="space-y-3 bg-slate-50/70 rounded-3xl p-3.5 sm:p-4 border border-slate-200/60">
                             <div class="flex items-center gap-2 px-1">
                                 <div class="w-2 h-2 rounded-full bg-teal-500"></div>
                                 <p class="text-[11px] font-black uppercase text-slate-700 tracking-wider">
@@ -584,7 +584,7 @@ const isRouteActive = (pattern) => {
                             </div>
                             <div class="grid grid-cols-4 gap-y-4 gap-x-2 text-center">
                                 <Link prefetch :cache-for="['15s', '45s']" 
-                                    v-if="hasRole(['admin_unit', 'admin_yayasan', 'super_admin_yayasan', 'wali_kelas', 'teacher'])"
+                                    v-if="hasRole(['admin_unit', 'admin_yayasan', 'super_admin_yayasan', 'pembina_yayasan', 'pengawas_yayasan', 'kepala_sekolah', 'staff_unit', 'wali_kelas', 'teacher', 'bk', 'counseling', 'koordinator_kesiswaan', 'koordinator_kurikulum', 'finance', 'staff_admin_keuangan', 'guru_alquran', 'koordinator_alquran'])"
                                     :href="safeRoute('yayasan.students.index')" 
                                     @click="showDrawer = false"
                                     class="flex flex-col items-center gap-1.5 group active:scale-95 transition-transform"

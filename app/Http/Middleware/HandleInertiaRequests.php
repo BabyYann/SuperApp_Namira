@@ -92,22 +92,34 @@ class HandleInertiaRequests extends Middleware
                 $isFormal = $activeUnit ? $activeUnit->isFormalSchool() : true;
 
                 // Check if user is actively assigned as a Quran group teacher/assistant in any eligible formal unit
-                // (enables cross-unit Pavlov teachers & regular teachers assigned to Quran groups to see the menu)
+                // Cached per user (60s) and schema check cached forever to avoid information_schema hits on every request
                 $hasQuranAssignment = false;
-                if ($user && \Illuminate\Support\Facades\Schema::hasTable('quran_groups')) {
-                    $eligibleUnitIds = $allUnits
-                        ->filter(fn ($u) => !$u->isDaycare() && strtoupper((string) $u->code) !== 'YAYASAN' && $u->hasFeature('quran'))
-                        ->pluck('id')
-                        ->all();
+                if ($user) {
+                    $hasQuranTable = \Illuminate\Support\Facades\Cache::remember('schema_has_quran_groups', 3600, function () {
+                        return \Illuminate\Support\Facades\Schema::hasTable('quran_groups');
+                    });
 
-                    if (!empty($eligibleUnitIds)) {
-                        $hasQuranAssignment = \App\Modules\Quran\Models\QuranGroup::where('is_active', true)
-                            ->whereIn('unit_id', $eligibleUnitIds)
-                            ->where(function ($q) use ($user) {
-                                $q->where('teacher_id', $user->id)
-                                    ->orWhere('assistant_teacher_id', $user->id);
-                            })
-                            ->exists();
+                    if ($hasQuranTable) {
+                        $eligibleUnitIds = $allUnits
+                            ->filter(fn ($u) => !$u->isDaycare() && strtoupper((string) $u->code) !== 'YAYASAN' && $u->hasFeature('quran'))
+                            ->pluck('id')
+                            ->all();
+
+                        if (!empty($eligibleUnitIds)) {
+                            $hasQuranAssignment = \Illuminate\Support\Facades\Cache::remember(
+                                "user_quran_assignment_{$user->id}",
+                                60,
+                                function () use ($eligibleUnitIds, $user) {
+                                    return \App\Modules\Quran\Models\QuranGroup::where('is_active', true)
+                                        ->whereIn('unit_id', $eligibleUnitIds)
+                                        ->where(function ($q) use ($user) {
+                                            $q->where('teacher_id', $user->id)
+                                                ->orWhere('assistant_teacher_id', $user->id);
+                                        })
+                                        ->exists();
+                                }
+                            );
+                        }
                     }
                 }
 

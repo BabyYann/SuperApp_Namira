@@ -214,6 +214,69 @@ class StudentController extends Controller
         ];
     }
 
+    private function neutralizeSpreadsheetCell($value): string
+    {
+        $str = (string) ($value ?? '');
+        if ($str !== '' && preg_match('/^[=+\-@\t\r]/', $str)) {
+            return "'" . $str;
+        }
+        return $str;
+    }
+
+    private function applyStudentSorting($query, ?string $sort): string
+    {
+        $allowed = ['name_asc', 'name_desc', 'newest', 'nis_asc'];
+        $resolved = in_array($sort, $allowed, true) ? $sort : 'name_asc';
+
+        return match ($resolved) {
+            'name_desc' => tap($resolved, fn () => $query->orderBy('full_name', 'desc')),
+            'newest' => tap($resolved, fn () => $query->latest('id')),
+            'nis_asc' => tap($resolved, fn () => $query->orderByRaw('CASE WHEN nis IS NULL OR nis = "" THEN 1 ELSE 0 END')->orderBy('nis')->orderBy('full_name')),
+            default => tap('name_asc', fn () => $query->orderBy('full_name', 'asc')),
+        };
+    }
+
+    private function buildFilteredStudentsQuery(int $unitId, bool $canViewFinance, ?\App\Modules\Academic\Models\Classroom $homeroomClass, string $activeScope)
+    {
+        $requestedClassroomId = request('classroom_id');
+
+        $query = Student::with([
+            'user:id,name,email',
+            'classroom:id,unit_id,name,level,homeroom_teacher_id',
+            'classroom.homeroomTeacher:id,user_id,full_name',
+            'classroom.homeroomTeacher.user:id,name',
+            'academicYear:id,name,is_active',
+        ])
+            ->where('unit_id', $unitId)
+            ->when(request('search'), function ($q, $search) use ($canViewFinance) {
+                $escaped = addcslashes(trim((string) $search), '%_\\');
+                if ($escaped === '') {
+                    return;
+                }
+                $q->where(function ($sub) use ($escaped, $canViewFinance) {
+                    $sub->where('full_name', 'like', "%{$escaped}%")
+                        ->orWhere('nis', 'like', "%{$escaped}%")
+                        ->orWhere('nisn', 'like', "%{$escaped}%")
+                        ->orWhere('parent_name', 'like', "%{$escaped}%")
+                        ->orWhere('parent_phone', 'like', "%{$escaped}%")
+                        ->orWhereHas('user', fn ($u) => $u->where('email', 'like', "%{$escaped}%"));
+                    if ($canViewFinance) {
+                        $sub->orWhere('va_number', 'like', "%{$escaped}%");
+                    }
+                });
+            })
+            ->when(request('gender'), fn ($q, $gender) => $q->where('gender', $gender))
+            ->when(request('academic_year_id'), fn ($q, $yearId) => $q->where('academic_year_id', $yearId));
+
+        if ($activeScope === 'homeroom' && $homeroomClass) {
+            $query->where('classroom_id', $homeroomClass->id);
+        } elseif ($requestedClassroomId) {
+            $query->where('classroom_id', $requestedClassroomId);
+        }
+
+        return $query;
+    }
+
     public function index()
     {
         $this->authorizeStudentViewing();
@@ -261,49 +324,12 @@ class StudentController extends Controller
             $activeScope = 'all';
         }
 
-        $studentsQuery = Student::with([
-            'user:id,name,email',
-            'classroom:id,unit_id,name,level,homeroom_teacher_id',
-            'classroom.homeroomTeacher:id,user_id,full_name',
-            'classroom.homeroomTeacher.user:id,name',
-            'academicYear:id,name,is_active',
-        ])
-            ->where('unit_id', $unitId)
-            ->when(request('search'), function ($query, $search) use ($canViewFinance) {
-                $escaped = addcslashes(trim($search), '%_\\');
-                if ($escaped === '') {
-                    return;
-                }
-                $query->where(function ($q) use ($escaped, $canViewFinance) {
-                    $q->where('full_name', 'like', "%{$escaped}%")
-                      ->orWhere('nis', 'like', "%{$escaped}%")
-                      ->orWhere('nisn', 'like', "%{$escaped}%")
-                      ->orWhere('parent_name', 'like', "%{$escaped}%")
-                      ->orWhere('parent_phone', 'like', "%{$escaped}%")
-                      ->orWhereHas('user', fn ($u) => $u->where('email', 'like', "%{$escaped}%"));
-                    if ($canViewFinance) {
-                        $q->orWhere('va_number', 'like', "%{$escaped}%");
-                    }
-                });
-            })
-            ->when(request('gender'), function ($query, $gender) {
-                $query->where('gender', $gender);
-            })
-            ->when(request('academic_year_id'), function ($query, $yearId) {
-                $query->where('academic_year_id', $yearId);
-            });
-
-        // Apply classroom scoping
-        if ($activeScope === 'homeroom' && $homeroomClass) {
-            $studentsQuery->where('classroom_id', $homeroomClass->id);
-        } elseif ($requestedClassroomId) {
-            $studentsQuery->where('classroom_id', $requestedClassroomId);
-        }
+        $studentsQuery = $this->buildFilteredStudentsQuery($unitId, $canViewFinance, $homeroomClass, $activeScope);
+        $resolvedSort = $this->applyStudentSorting($studentsQuery, request('sort'));
 
         $includeSensitiveBiodata = $canManage || $isGlobalAdmin;
 
         $students = $studentsQuery
-            ->orderBy('full_name')
             ->paginate(30)
             ->withQueryString()
             ->through(function (Student $s) use ($canViewFinance, $includeSensitiveBiodata) {
@@ -398,7 +424,216 @@ class StudentController extends Controller
                 'classroom_id' => $activeScope === 'homeroom' ? ($homeroomClass?->id ?? '') : ($requestedClassroomId ?: ''),
                 'academic_year_id' => request('academic_year_id', ''),
                 'scope' => $activeScope,
+                'sort' => $resolvedSort,
             ],
+        ]);
+    }
+
+    /**
+     * Export filtered student list as Excel (.xlsx) or CSV (.csv) with formula-injection protection.
+     */
+    public function export(Request $request)
+    {
+        $this->authorizeStudentViewing();
+
+        $user = auth()->user();
+        $isGlobalAdmin = $user && $user->hasAnyRole(self::GLOBAL_OVERSIGHT_ROLES);
+        $canManage = (bool) ($user && $user->hasAnyRole(self::MANAGEMENT_ROLES));
+        $canViewFinance = (bool) ($user && $user->hasAnyRole(self::FINANCE_VIEW_ROLES));
+        $includeSensitiveBiodata = $canManage || $isGlobalAdmin;
+
+        $teacherProfile = $user ? ($user->teacher_profile ?? \App\Modules\Academic\Models\Teacher::where('user_id', $user->id)->first()) : null;
+        $requestedUnitId = $request->query('unit_id') ? (int) $request->query('unit_id') : null;
+        $unitId = $this->resolveAuthorizedUnitId($requestedUnitId, true);
+        $activeUnit = \App\Modules\Yayasan\Models\Unit::find($unitId);
+
+        $homeroomClass = $teacherProfile
+            ? \App\Modules\Academic\Models\Classroom::where('homeroom_teacher_id', $teacherProfile->id)->where('unit_id', $unitId)->first()
+            : null;
+        $activeScope = ($homeroomClass && $request->query('scope') === 'homeroom') ? 'homeroom' : 'all';
+
+        $query = $this->buildFilteredStudentsQuery($unitId, $canViewFinance, $homeroomClass, $activeScope);
+        $this->applyStudentSorting($query, $request->query('sort'));
+        $rows = $query->get();
+
+        $headers = [
+            'No', 'Nama Lengkap', 'Email', 'NIS', 'NISN', 'L/P',
+            'Kelas', 'Wali Kelas', 'Tahun Ajaran', 'Nama Orang Tua', 'No. HP Orang Tua',
+        ];
+        if ($canViewFinance) {
+            $headers[] = 'Nomor VA';
+        }
+        if ($includeSensitiveBiodata) {
+            $headers = array_merge($headers, ['Tempat Lahir', 'Tanggal Lahir', 'Alamat', 'Nama Wali', 'No. HP Wali']);
+        }
+
+        $unitSlug = preg_replace('/[^a-zA-Z0-9_-]+/', '_', strtolower($activeUnit?->code ?: $activeUnit?->name ?: 'unit'));
+        $dateTag = now()->format('Ymd_His');
+        $format = strtolower((string) $request->query('format', 'xlsx'));
+
+        $buildRow = function (Student $s, int $idx) use ($canViewFinance, $includeSensitiveBiodata): array {
+            $walas = $s->classroom?->homeroomTeacher?->full_name
+                ?? $s->classroom?->homeroomTeacher?->user?->name
+                ?? '-';
+            $data = [
+                (string) ($idx + 1),
+                $this->neutralizeSpreadsheetCell($s->full_name),
+                $this->neutralizeSpreadsheetCell($s->user?->email ?? ''),
+                $this->neutralizeSpreadsheetCell($s->nis ?? ''),
+                $this->neutralizeSpreadsheetCell($s->nisn ?? ''),
+                $s->gender === 'P' ? 'P' : 'L',
+                $this->neutralizeSpreadsheetCell($s->classroom?->name ?? ''),
+                $this->neutralizeSpreadsheetCell($walas),
+                $this->neutralizeSpreadsheetCell($s->academicYear?->name ?? ''),
+                $this->neutralizeSpreadsheetCell($s->parent_name ?? ''),
+                $this->neutralizeSpreadsheetCell($s->parent_phone ?? ''),
+            ];
+            if ($canViewFinance) {
+                $data[] = $this->neutralizeSpreadsheetCell($s->va_number ?? '');
+            }
+            if ($includeSensitiveBiodata) {
+                $data[] = $this->neutralizeSpreadsheetCell($s->pob ?? '');
+                $data[] = $s->dob ? $s->dob->format('Y-m-d') : '';
+                $data[] = $this->neutralizeSpreadsheetCell($s->address ?? '');
+                $data[] = $this->neutralizeSpreadsheetCell($s->guardian_name ?? '');
+                $data[] = $this->neutralizeSpreadsheetCell($s->guardian_phone ?? '');
+            }
+            return $data;
+        };
+
+        if ($format === 'csv') {
+            $filename = "data_siswa_{$unitSlug}_{$dateTag}.csv";
+            return response()->streamDownload(function () use ($headers, $rows, $buildRow) {
+                $out = fopen('php://output', 'w');
+                // UTF-8 BOM for Indonesian Excel compatibility
+                fwrite($out, "\xEF\xBB\xBF");
+                fputcsv($out, $headers);
+                foreach ($rows as $idx => $student) {
+                    fputcsv($out, $buildRow($student, $idx));
+                }
+                fclose($out);
+            }, $filename, [
+                'Content-Type' => 'text/csv; charset=UTF-8',
+            ]);
+        }
+
+        $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Data Siswa');
+
+        foreach ($headers as $colIdx => $title) {
+            $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx + 1);
+            $sheet->setCellValue("{$colLetter}1", $title);
+        }
+
+        $lastColLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($headers));
+        $sheet->getStyle("A1:{$lastColLetter}1")->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => [
+                'fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID,
+                'startColor' => ['rgb' => '00796B'],
+            ],
+        ]);
+
+        foreach ($rows as $idx => $student) {
+            $rowNum = $idx + 2;
+            $values = $buildRow($student, $idx);
+            foreach ($values as $colIdx => $val) {
+                $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($colIdx + 1);
+                $sheet->setCellValueExplicit(
+                    "{$colLetter}{$rowNum}",
+                    $val,
+                    \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING
+                );
+            }
+        }
+
+        for ($c = 1; $c <= count($headers); $c++) {
+            $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($c);
+            $sheet->getColumnDimension($colLetter)->setAutoSize(true);
+        }
+
+        $filename = "data_siswa_{$unitSlug}_{$dateTag}.xlsx";
+        return response()->streamDownload(function () use ($spreadsheet) {
+            $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
+            $writer->save('php://output');
+        }, $filename, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
+    }
+
+    /**
+     * Download clean import templates (Excel / CSV / Update VA).
+     */
+    public function downloadTemplate(Request $request)
+    {
+        $type = strtolower((string) $request->query('type', 'excel'));
+
+        if ($type === 'va') {
+            $this->authorizeVaManagement();
+            return response()->streamDownload(function () {
+                $out = fopen('php://output', 'w');
+                fwrite($out, "\xEF\xBB\xBF");
+                fputcsv($out, ['NIS', 'VA_NUMBER']);
+                fputcsv($out, ['0418', '988001000418']);
+                fputcsv($out, ['0419', '988001000419']);
+                fclose($out);
+            }, 'template_update_va_siswa.csv', [
+                'Content-Type' => 'text/csv; charset=UTF-8',
+            ]);
+        }
+
+        $this->authorizeStudentManagement();
+
+        if ($type === 'csv') {
+            return response()->streamDownload(function () {
+                $out = fopen('php://output', 'w');
+                fwrite($out, "\xEF\xBB\xBF");
+                fputcsv($out, ['Nama', 'Email', 'NIS', 'NISN', 'Gender']);
+                fputcsv($out, ['Ahmad Fauzan', 'fauzan@namira.school', '0420', '0151234567', 'L']);
+                fputcsv($out, ['Aisyah Putri', 'aisyah@namira.school', '0421', '0151234568', 'P']);
+                fclose($out);
+            }, 'template_import_siswa.csv', [
+                'Content-Type' => 'text/csv; charset=UTF-8',
+            ]);
+        }
+
+        $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Template Import Siswa');
+
+        $headers = ['Nama', 'Email', 'NIS', 'NISN', 'Gender'];
+        $samples = [
+            ['Ahmad Fauzan', 'fauzan@namira.school', '0420', '0151234567', 'L'],
+            ['Aisyah Putri', 'aisyah@namira.school', '0421', '0151234568', 'P'],
+        ];
+
+        foreach ($headers as $idx => $h) {
+            $col = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($idx + 1);
+            $sheet->setCellValue("{$col}1", $h);
+            $sheet->getColumnDimension($col)->setAutoSize(true);
+        }
+        $sheet->getStyle('A1:E1')->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => [
+                'fillType' => \PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID,
+                'startColor' => ['rgb' => '00796B'],
+            ],
+        ]);
+
+        foreach ($samples as $rIdx => $row) {
+            $rowNum = $rIdx + 2;
+            foreach ($row as $cIdx => $val) {
+                $col = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($cIdx + 1);
+                $sheet->setCellValueExplicit("{$col}{$rowNum}", $val, \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+            }
+        }
+
+        return response()->streamDownload(function () use ($spreadsheet) {
+            $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
+            $writer->save('php://output');
+        }, 'template_import_siswa.xlsx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ]);
     }
 
@@ -465,7 +700,13 @@ class StudentController extends Controller
                         continue;
                     }
 
-                    $password = $nis ?: 'siswa123';
+                    $nisClean = $nis ? mb_substr($nis, 0, 20) : null;
+                    if ($nisClean !== null && Student::where('unit_id', $unitId)->where('nis', $nisClean)->exists()) {
+                        $skipped++;
+                        continue;
+                    }
+
+                    $password = $nisClean ?: 'siswa123';
                     $user = User::create([
                         'name' => mb_substr($name, 0, 255),
                         'email' => $email,
@@ -481,7 +722,7 @@ class StudentController extends Controller
                         'unit_id' => $unitId,
                         'academic_year_id' => $activeYear?->id,
                         'full_name' => mb_substr($name, 0, 255),
-                        'nis' => $nis ? mb_substr($nis, 0, 20) : null,
+                        'nis' => $nisClean,
                         'nisn' => $nisn ? mb_substr($nisn, 0, 20) : null,
                         'gender' => $gender,
                     ]);
@@ -496,7 +737,7 @@ class StudentController extends Controller
 
         $msg = "$count siswa berhasil diimport dari CSV.";
         if ($skipped > 0) {
-            $msg .= " ($skipped baris dilewati karena email duplikat/tidak valid.)";
+            $msg .= " ($skipped baris dilewati karena email/NIS duplikat atau tidak valid.)";
         }
 
         return redirect()->back()->with('success', $msg);
@@ -757,21 +998,36 @@ class StudentController extends Controller
             ])
             ->values();
 
-        // 5. Extracurriculars
+        // 5. Extracurriculars (match exact grade per extracurricular_id + academic_year_id to avoid grade cross-leak)
+        $exGradesByExId = \App\Modules\Extracurricular\Models\ExtracurricularGrade::where('student_id', $student->id)
+            ->orderByDesc('academic_year_id')
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy('extracurricular_id');
+
         $extracurriculars = \App\Modules\Extracurricular\Models\ExtracurricularMember::where('student_id', $student->id)
             ->where('status', 'active')
-            ->with(['extracurricular.room', 'extracurricular.instructors.user', 'grade'])
+            ->with(['extracurricular.room', 'extracurricular.instructors.user'])
             ->get()
-            ->map(fn ($m) => [
-                'id' => $m->extracurricular?->id,
-                'name' => $m->extracurricular?->name ?? '-',
-                'category' => $m->extracurricular?->category_label ?? '-',
-                'schedule' => $m->extracurricular?->formatted_schedule ?? '-',
-                'location' => $m->extracurricular?->room?->name ?: ($m->extracurricular?->location_name ?: '-'),
-                'coach' => $m->extracurricular?->instructors->pluck('user.name')->filter()->join(', ') ?: '-',
-                'grade' => $m->grade?->predicate,
-                'grade_description' => $m->grade?->description,
-            ])
+            ->map(function ($m) use ($exGradesByExId) {
+                $candidates = $exGradesByExId->get($m->extracurricular_id, collect());
+                $grade = $candidates->first(function ($g) use ($m) {
+                    $yearMatch = !$m->academic_year_id || (int) $g->academic_year_id === (int) $m->academic_year_id;
+                    $semMatch = !$m->semester || $g->semester === $m->semester;
+                    return $yearMatch && $semMatch;
+                }) ?? $candidates->first();
+
+                return [
+                    'id' => $m->extracurricular?->id,
+                    'name' => $m->extracurricular?->name ?? '-',
+                    'category' => $m->extracurricular?->category_label ?? '-',
+                    'schedule' => $m->extracurricular?->formatted_schedule ?? '-',
+                    'location' => $m->extracurricular?->room?->name ?: ($m->extracurricular?->location_name ?: '-'),
+                    'coach' => $m->extracurricular?->instructors->pluck('user.name')->filter()->join(', ') ?: '-',
+                    'grade' => $grade?->predicate,
+                    'grade_description' => $grade?->description,
+                ];
+            })
             ->values();
 
         // 6. Counseling: Achievements, Violations & Role-Gated Private Sessions
@@ -863,7 +1119,7 @@ class StudentController extends Controller
         $validated = $request->validate([
             'full_name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email',
-            'nis' => 'nullable|string|max:20',
+            'nis' => ['nullable', 'string', 'max:20', Rule::unique('students', 'nis')->where('unit_id', $unitId)],
             'nisn' => 'nullable|string|max:20',
             'va_number' => ['nullable', 'string', 'max:30', 'regex:/^[0-9]+$/', Rule::unique('students', 'va_number')],
             'gender' => 'required|in:L,P',
@@ -878,6 +1134,7 @@ class StudentController extends Controller
             'guardian_phone' => 'nullable|string|max:20',
         ], [
             'classroom_id.exists' => 'Kelas yang dipilih tidak termasuk dalam unit sekolah aktif.',
+            'nis.unique' => 'NIS sudah digunakan oleh siswa lain di unit ini.',
             'va_number.regex' => 'Nomor VA hanya boleh berisi angka.',
             'va_number.unique' => 'Nomor VA sudah digunakan oleh siswa lain.',
             'photo.mimes' => 'Format foto harus JPG, PNG, atau WebP.',
@@ -986,7 +1243,7 @@ class StudentController extends Controller
 
         $validated = $request->validate([
             'full_name' => 'required|string|max:255',
-            'nis' => 'nullable|string|max:20',
+            'nis' => ['nullable', 'string', 'max:20', Rule::unique('students', 'nis')->where('unit_id', $student->unit_id)->ignore($student->id)],
             'nisn' => 'nullable|string|max:20',
             'va_number' => ['nullable', 'string', 'max:30', 'regex:/^[0-9]+$/', Rule::unique('students', 'va_number')->ignore($student->id)],
             'gender' => 'required|in:L,P',
@@ -1001,6 +1258,7 @@ class StudentController extends Controller
             'guardian_phone' => 'nullable|string|max:20',
         ], [
             'classroom_id.exists' => 'Kelas yang dipilih tidak termasuk dalam unit siswa ini.',
+            'nis.unique' => 'NIS sudah digunakan oleh siswa lain di unit ini.',
             'va_number.regex' => 'Nomor VA hanya boleh berisi angka.',
             'va_number.unique' => 'Nomor VA sudah digunakan oleh siswa lain.',
             'photo.mimes' => 'Format foto harus JPG, PNG, atau WebP.',
@@ -1111,19 +1369,49 @@ class StudentController extends Controller
     {
         $this->authorizeStudentManagement();
 
+        $unitId = $this->resolveAuthorizedUnitId();
+
         $request->validate([
             'student_ids' => 'required|array|min:1',
-            'student_ids.*' => 'exists:students,id',
+            'student_ids.*' => ['integer', Rule::exists('students', 'id')->where('unit_id', $unitId)],
             'academic_year_id' => 'required|exists:academic_years,id',
         ]);
-
-        $unitId = $this->resolveAuthorizedUnitId();
 
         $count = Student::whereIn('id', $request->student_ids)
             ->where('unit_id', $unitId)
             ->update(['academic_year_id' => $request->academic_year_id]);
 
         return redirect()->back()->with('success', "$count siswa berhasil diupdate tahun ajarannya.");
+    }
+
+    /**
+     * Bulk assign / move classroom for multiple students within the authorized unit
+     */
+    public function bulkMoveClassroom(Request $request)
+    {
+        $this->authorizeStudentManagement();
+
+        $unitId = $this->resolveAuthorizedUnitId();
+
+        $validated = $request->validate([
+            'student_ids' => 'required|array|min:1',
+            'student_ids.*' => ['integer', Rule::exists('students', 'id')->where('unit_id', $unitId)],
+            'classroom_id' => ['nullable', Rule::exists('classrooms', 'id')->where('unit_id', $unitId)],
+        ], [
+            'classroom_id.exists' => 'Kelas tujuan tidak termasuk dalam unit sekolah aktif.',
+        ]);
+
+        $targetClassroomId = $validated['classroom_id'] ?: null;
+        $count = Student::whereIn('id', $validated['student_ids'])
+            ->where('unit_id', $unitId)
+            ->update(['classroom_id' => $targetClassroomId]);
+
+        if ($targetClassroomId) {
+            $classroomName = \App\Modules\Academic\Models\Classroom::find($targetClassroomId)?->name ?? 'kelas tujuan';
+            return redirect()->back()->with('success', "$count siswa berhasil dipindahkan ke kelas {$classroomName}.");
+        }
+
+        return redirect()->back()->with('success', "$count siswa berhasil dikeluarkan dari kelas.");
     }
 
     /**
@@ -1207,7 +1495,13 @@ class StudentController extends Controller
                         continue;
                     }
 
-                    $password = $nis ?: 'siswa123';
+                    $nisClean = $nis ? mb_substr($nis, 0, 20) : null;
+                    if ($nisClean !== null && Student::where('unit_id', $unitId)->where('nis', $nisClean)->exists()) {
+                        $errors[] = "Baris {$rowNum}: NIS {$nisClean} sudah digunakan di unit ini.";
+                        continue;
+                    }
+
+                    $password = $nisClean ?: 'siswa123';
                     $user = User::create([
                         'name' => mb_substr($name, 0, 255),
                         'email' => $email,
@@ -1224,7 +1518,7 @@ class StudentController extends Controller
                         'academic_year_id' => $activeYear->id,
                         'classroom_id' => $request->classroom_id ?: null,
                         'full_name' => mb_substr($name, 0, 255),
-                        'nis' => $nis ? mb_substr($nis, 0, 20) : null,
+                        'nis' => $nisClean,
                         'nisn' => $nisn ? mb_substr($nisn, 0, 20) : null,
                         'gender' => $gender,
                     ]);

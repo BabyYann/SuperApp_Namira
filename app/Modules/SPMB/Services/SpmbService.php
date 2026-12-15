@@ -337,14 +337,14 @@ class SpmbService
     public function enrollToAcademicStudent(SpmbApplicant $applicant, User $enrolledBy, ?int $classroomId = null): Student
     {
         return DB::transaction(function () use ($applicant, $enrolledBy, $classroomId) {
-            // Find existing enrolled student (guard against null/empty NIK matching unrelated students!)
+            // Find existing enrolled student (match via enrolled_student_id or non-empty NISN; students table has no nik column)
             $existingStudent = null;
             if (!empty($applicant->enrolled_student_id)) {
                 $existingStudent = Student::find($applicant->enrolled_student_id);
             }
-            $cleanNik = trim((string) $applicant->nik);
-            if (!$existingStudent && $cleanNik !== '') {
-                $existingStudent = Student::where('nik', $cleanNik)
+            $cleanNisn = trim((string) ($applicant->nisn ?? ''));
+            if (!$existingStudent && $cleanNisn !== '') {
+                $existingStudent = Student::where('nisn', $cleanNisn)
                     ->where('unit_id', $applicant->unit_id)
                     ->first();
             }
@@ -365,26 +365,22 @@ class SpmbService
                     : null;
                 $activeYear = $targetYearModel ?: \App\Modules\Yayasan\Models\AcademicYear::where('is_active', true)->first();
 
+                $vaClean = trim((string) ($applicant->virtual_account_number ?? ''));
                 $studentData = [
                     'unit_id' => $applicant->unit_id,
                     'user_id' => $applicant->user_id,
                     'academic_year_id' => $activeYear?->id,
                     'classroom_id' => $classroomId,
                     'nis' => $nis,
-                    'nisn' => $applicant->nisn,
-                    'nik' => $applicant->nik,
+                    'nisn' => $cleanNisn !== '' ? $cleanNisn : null,
                     'full_name' => $applicant->full_name,
                     'gender' => $applicant->gender,
-                    'birth_place' => $applicant->birth_place,
-                    'birth_date' => $applicant->birth_date,
-                    'religion' => $applicant->religion ?: 'Islam',
-                    'address' => $applicant->address,
-                    'father_name' => $applicant->father_name,
-                    'mother_name' => $applicant->mother_name,
-                    'parent_name' => $applicant->father_name ?: $applicant->mother_name,
-                    'parent_phone' => $applicant->parent_phone,
-                    'va_number' => $applicant->virtual_account_number,
-                    'status' => 'active',
+                    'pob' => $applicant->birth_place ?: null,
+                    'dob' => $applicant->birth_date ?: null,
+                    'address' => $applicant->address ?: null,
+                    'parent_name' => ($applicant->father_name ?: $applicant->mother_name) ?: null,
+                    'parent_phone' => $applicant->parent_phone ?: null,
+                    'va_number' => $vaClean !== '' ? $vaClean : null,
                 ];
 
                 $student = Student::create($studentData);
