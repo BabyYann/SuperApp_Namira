@@ -102,12 +102,16 @@ class AttendanceApprovalController extends Controller
         }
 
         if (!auth()->user()->hasAnyRole(['super_admin_yayasan', 'admin_yayasan'])) {
-            $employeeUnitId = \DB::table('model_has_roles')
+            $activeUnitId = (int) session('active_unit_id');
+            $belongsToActiveUnit = \DB::table('model_has_roles')
                 ->where('model_id', $attendance->user_id)
-                ->whereNotNull('team_id')
-                ->value('team_id');
-            if ($employeeUnitId != session('active_unit_id')) {
-                abort(403, 'Akses Ditolak: Karyawan ini bukan dari unit Anda.');
+                ->where('team_id', $activeUnitId)
+                ->exists()
+                || \App\Modules\Academic\Models\Teacher::where('user_id', $attendance->user_id)->where('unit_id', $activeUnitId)->exists()
+                || \App\Modules\Employee\Models\Staff::where('user_id', $attendance->user_id)->where('unit_id', $activeUnitId)->exists();
+
+            if (!$belongsToActiveUnit) {
+                abort(403, 'Akses Ditolak: Karyawan ini bukan dari unit aktif Anda.');
             }
         }
 

@@ -522,17 +522,25 @@ class AttendanceController extends Controller
             $unitId = $request->input('unit_id') ?: (session('active_unit_id') ?: \App\Modules\Yayasan\Models\Unit::first()?->id);
             $units = \App\Modules\Yayasan\Models\Unit::orderBy('name')->get(['id', 'name', 'code']);
         } else {
-            // Untuk akun guru / pegawai biasa: Mutlak terkunci ke unit tempat mereka ditugaskan
-            $unitId = $user->teacher_profile?->unit_id 
-                ?: ($user->staff?->unit_id 
-                    ?: (\DB::table('model_has_roles')->where('model_id', $user->id)->whereNotNull('team_id')->value('team_id')
-                        ?: (session('active_unit_id') ?: \App\Modules\Yayasan\Models\Unit::first()?->id)
-                    )
-                );
-            if (!$unitId) {
-                $unitId = \App\Modules\Yayasan\Models\Unit::first()?->id;
+            // Untuk akun unit / multi-unit (mis. Kepala Sekolah lintas unit): ikuti unit yang diizinkan
+            $authorizedUnits = $user ? $user->getUnitsAttribute() : collect();
+            $requestedUnitId = $request->input('unit_id') ? (int) $request->input('unit_id') : null;
+            $sessionUnitId = session('active_unit_id') ? (int) session('active_unit_id') : null;
+
+            if ($requestedUnitId && $user && $user->canAccessUnit($requestedUnitId)) {
+                $unitId = $requestedUnitId;
+            } elseif ($sessionUnitId && $user && $user->canAccessUnit($sessionUnitId)) {
+                $unitId = $sessionUnitId;
+            } else {
+                $unitId = $user?->teacher_profile?->unit_id
+                    ?: ($user?->staff?->unit_id
+                        ?: ($authorizedUnits->first()?->id ?: \App\Modules\Yayasan\Models\Unit::first()?->id)
+                    );
             }
-            $units = []; // Guru biasa tidak menerima daftar unit lain
+
+            $units = $authorizedUnits->count() > 1
+                ? $authorizedUnits->map(fn ($u) => ['id' => $u->id, 'name' => $u->name, 'code' => $u->code])->values()
+                : [];
         }
 
         $activeUnit = $unitId ? \App\Modules\Yayasan\Models\Unit::find($unitId) : null;

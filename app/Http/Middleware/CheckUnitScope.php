@@ -26,26 +26,52 @@ class CheckUnitScope
                 ->where('model_id', $user->id)
                 ->where('model_type', get_class($user))
                 ->whereNotNull('team_id')
+                ->distinct()
                 ->pluck('team_id')
-                ->toArray();
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all();
 
-            if (!Session::has('active_unit_id') || Session::get('active_unit_id') === null || (!$hasGlobalRole && !empty($userTeamIds) && !in_array(Session::get('active_unit_id'), $userTeamIds))) {
+            $activeUnitId = Session::get('active_unit_id');
+            $activeUnitId = $activeUnitId !== null ? (int) $activeUnitId : null;
+
+            $needsInit = $activeUnitId === null
+                || (!$hasGlobalRole && !empty($userTeamIds) && !in_array($activeUnitId, $userTeamIds, true))
+                || (!$hasGlobalRole && empty($userTeamIds) && !$user->canAccessUnit($activeUnitId));
+
+            if ($needsInit) {
                 if ($hasGlobalRole) {
                     // Start with first unit if available for data viewing context
-                    $firstUnit = \App\Modules\Yayasan\Models\Unit::first();
-                    Session::put('active_unit_id', $firstUnit ? $firstUnit->id : null);
-                } else if (!empty($userTeamIds)) {
-                    Session::put('active_unit_id', $userTeamIds[0]);
+                    $firstUnit = \App\Modules\Yayasan\Models\Unit::orderBy('id')->first();
+                    $activeUnitId = $firstUnit ? (int) $firstUnit->id : null;
+                } elseif (!empty($userTeamIds)) {
+                    // Prefer the user's primary administrative unit (teacher/staff/student profile) when multi-unit
+                    $primaryUnitId = \DB::table('teachers')->where('user_id', $user->id)->value('unit_id')
+                        ?? \DB::table('staff')->where('user_id', $user->id)->value('unit_id')
+                        ?? \DB::table('students')->where('user_id', $user->id)->value('unit_id');
+                    $primaryUnitId = $primaryUnitId !== null ? (int) $primaryUnitId : null;
+
+                    $activeUnitId = ($primaryUnitId !== null && in_array($primaryUnitId, $userTeamIds, true))
+                        ? $primaryUnitId
+                        : $userTeamIds[0];
+                } else {
+                    $fallbackUnit = $user->getUnitsAttribute()->first();
+                    $activeUnitId = $fallbackUnit ? (int) $fallbackUnit->id : null;
                 }
+
+                Session::put('active_unit_id', $activeUnitId);
             }
 
             // Apply Spatie Team Scope ONLY for non-global roles
             if ($hasGlobalRole) {
                 setPermissionsTeamId(null);
-            } else if (Session::has('active_unit_id')) {
-                $unitId = Session::get('active_unit_id');
-                setPermissionsTeamId($unitId);
+            } elseif ($activeUnitId !== null) {
+                setPermissionsTeamId($activeUnitId);
             }
+
+            // Ensure Spatie does not reuse stale relation cache across switched units
+            $user->unsetRelation('roles');
+            $user->unsetRelation('permissions');
         }
 
         return $next($request);

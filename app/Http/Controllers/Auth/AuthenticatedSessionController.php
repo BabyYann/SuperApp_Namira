@@ -69,8 +69,10 @@ class AuthenticatedSessionController extends Controller
             ->whereIn('roles.name', [
                 'super_admin_yayasan', 
                 'admin_yayasan', 
+                'pembina_yayasan',
                 'pengawas_yayasan',
                 'humas_yayasan',
+                'kepala_sekolah',
                 'admin_unit', 
                 'staff_yayasan', 
                 'staff_unit', 

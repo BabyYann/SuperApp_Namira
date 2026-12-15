@@ -53,7 +53,7 @@ class UnitController extends Controller
         $studentsCount = $isGlobal 
             ? \App\Modules\Academic\Models\Student::count()
             : \App\Modules\Academic\Models\Student::where('unit_id', $unitId)->count();
-        $unitsCount = $isGlobal ? Unit::count() : 1;
+        $unitsCount = $isGlobal ? Unit::count() : max(1, $user->getUnitsAttribute()->count());
 
         // Teacher Specific Payload
         $teacher = \App\Modules\Academic\Models\Teacher::where('user_id', $user->id)->first();
@@ -228,17 +228,28 @@ class UnitController extends Controller
     public function switch(Request $request)
     {
         $request->validate([
-            'unit_id' => 'required|exists:units,id',
+            'unit_id' => 'required|integer|exists:units,id',
         ]);
 
         $user = auth()->user();
-        if (! $user->canAccessUnit((int) $request->unit_id)) {
+        $targetUnitId = (int) $request->unit_id;
+
+        if (!$user->canAccessUnit($targetUnitId)) {
             abort(403, 'Akses Ditolak: Anda tidak memiliki wewenang untuk berpindah ke unit ini.');
         }
 
-        session(['active_unit_id' => $request->unit_id]);
+        session(['active_unit_id' => $targetUnitId]);
 
-        return redirect()->back()->with('success', 'Unit aktif berhasil diubah.');
+        if (!$user->hasGlobalRole()) {
+            setPermissionsTeamId($targetUnitId);
+            $user->unsetRelation('roles');
+            $user->unsetRelation('permissions');
+        }
+
+        $unitName = Unit::find($targetUnitId)?->name;
+        $message = $unitName ? "Unit aktif beralih ke {$unitName}." : 'Unit aktif berhasil diubah.';
+
+        return redirect()->back()->with('success', $message);
     }
 
     /**
@@ -246,8 +257,13 @@ class UnitController extends Controller
      */
     public function show(Unit $unit)
     {
-        if (!auth()->user()->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'pengawas_yayasan', 'admin_unit', 'staff_yayasan', 'staff_unit'])) {
+        $user = auth()->user();
+        if (!$user->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'pembina_yayasan', 'pengawas_yayasan', 'kepala_sekolah', 'admin_unit', 'staff_yayasan', 'staff_unit'])) {
             abort(403, 'Akses Ditolak: Peran Anda tidak memiliki izin untuk melihat unit ini.');
+        }
+
+        if (!$user->canAccessUnit((int) $unit->id)) {
+            abort(403, 'Akses Ditolak: Anda tidak memiliki akses ke unit ini.');
         }
 
         if (!auth()->user()->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'pengawas_yayasan']) && $unit->id != session('active_unit_id')) {

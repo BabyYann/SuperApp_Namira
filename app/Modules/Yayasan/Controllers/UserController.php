@@ -13,6 +13,15 @@ use Spatie\Permission\Models\Role;
 
 class UserController extends Controller
 {
+    private const GLOBAL_ROLES = [
+        'super_admin_yayasan',
+        'admin_yayasan',
+        'pembina_yayasan',
+        'pengawas_yayasan',
+        'humas_yayasan',
+        'staff_yayasan',
+    ];
+
     private function isGlobalAdminUser(?User $user): bool
     {
         if (!$user) {
@@ -24,6 +33,71 @@ class UserController extends Controller
             ->where('model_has_roles.model_id', $user->id)
             ->whereIn('roles.name', ['super_admin_yayasan', 'admin_yayasan', 'pembina_yayasan', 'pengawas_yayasan', 'staff_yayasan'])
             ->exists();
+    }
+
+    private function userBelongsToUnit(User $targetUser, int $unitId): bool
+    {
+        if ($unitId <= 0) {
+            return false;
+        }
+
+        return \DB::table('model_has_roles')
+            ->where('model_id', $targetUser->id)
+            ->where('model_type', User::class)
+            ->where('team_id', $unitId)
+            ->exists()
+            || \DB::table('teachers')->where('user_id', $targetUser->id)->where('unit_id', $unitId)->exists()
+            || \DB::table('staff')->where('user_id', $targetUser->id)->where('unit_id', $unitId)->exists()
+            || \DB::table('students')->where('user_id', $targetUser->id)->where('unit_id', $unitId)->exists();
+    }
+
+    private function resolvePrimaryUnitId(User $targetUser, \Illuminate\Support\Collection $roleInfos): ?int
+    {
+        $teamIds = $roleInfos
+            ->pluck('team_id')
+            ->filter(fn ($id) => $id !== null)
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($teamIds)) {
+            return null;
+        }
+
+        // Prefer primary administrative unit from employee/student profile when the user holds multi-unit roles
+        $profileUnitId = \DB::table('teachers')->where('user_id', $targetUser->id)->value('unit_id')
+            ?? \DB::table('staff')->where('user_id', $targetUser->id)->value('unit_id')
+            ?? \DB::table('students')->where('user_id', $targetUser->id)->value('unit_id');
+
+        if ($profileUnitId !== null && in_array((int) $profileUnitId, $teamIds, true)) {
+            return (int) $profileUnitId;
+        }
+
+        return $teamIds[0];
+    }
+
+    private function normalizeAdditionalUnitRoles(array $entries, ?int $primaryUnitId): array
+    {
+        $normalized = [];
+        foreach ($entries as $entry) {
+            $unitId = isset($entry['unit_id']) ? (int) $entry['unit_id'] : 0;
+            $roles = array_values(array_unique(array_filter(
+                (array) ($entry['roles'] ?? []),
+                fn ($r) => is_string($r) && $r !== '' && !in_array($r, self::GLOBAL_ROLES, true)
+            )));
+
+            if ($unitId <= 0 || empty($roles)) {
+                continue;
+            }
+            if ($primaryUnitId !== null && $unitId === $primaryUnitId) {
+                continue;
+            }
+
+            $normalized[$unitId] = array_values(array_unique(array_merge($normalized[$unitId] ?? [], $roles)));
+        }
+
+        return $normalized;
     }
 
     private function syncSpmbParentRoles(): void
@@ -249,6 +323,7 @@ class UserController extends Controller
         $pageUserIds = $users->getCollection()->pluck('id')->all();
         $rolesByUser = [];
         $unitIdsByUser = [];
+        $unitRolesByUser = [];
 
         if (!empty($pageUserIds)) {
             $roleRows = \DB::table('model_has_roles')
@@ -260,7 +335,9 @@ class UserController extends Controller
             foreach ($roleRows as $row) {
                 $rolesByUser[$row->model_id][] = $row->name;
                 if ($row->team_id) {
-                    $unitIdsByUser[$row->model_id][] = (int) $row->team_id;
+                    $tid = (int) $row->team_id;
+                    $unitIdsByUser[$row->model_id][] = $tid;
+                    $unitRolesByUser[$row->model_id][$tid][] = $row->name;
                 }
             }
 
@@ -277,13 +354,28 @@ class UserController extends Controller
 
         $allUnitsMap = (request()->attributes->get('resolved_all_units') ?? Unit::orderBy('id')->get())->keyBy('id');
 
-        $users->through(function ($user) use ($rolesByUser, $unitIdsByUser, $allUnitsMap) {
+        $users->through(function ($user) use ($rolesByUser, $unitIdsByUser, $unitRolesByUser, $allUnitsMap) {
             $uIds = $unitIdsByUser[$user->id] ?? [];
             if ($user->teacher_profile?->unit_id) $uIds[] = (int) $user->teacher_profile->unit_id;
             if ($user->staff?->unit_id) $uIds[] = (int) $user->staff->unit_id;
             if ($user->student?->unit_id) $uIds[] = (int) $user->student->unit_id;
             $unitNames = collect(array_unique($uIds))
                 ->map(fn ($id) => $allUnitsMap->get($id)?->name)
+                ->filter()
+                ->values();
+
+            $unitRoleAssignments = collect($unitRolesByUser[$user->id] ?? [])
+                ->map(function ($rList, $tid) use ($allUnitsMap) {
+                    $unitObj = $allUnitsMap->get((int) $tid);
+                    if (!$unitObj) {
+                        return null;
+                    }
+                    return [
+                        'unit_id' => (int) $tid,
+                        'unit_name' => $unitObj->name,
+                        'roles' => array_values(array_unique($rList)),
+                    ];
+                })
                 ->filter()
                 ->values();
 
@@ -294,6 +386,7 @@ class UserController extends Controller
                 'profile_photo_url' => $user->profile_photo_url,
                 'roles' => array_values(array_unique($rolesByUser[$user->id] ?? [])),
                 'units' => $unitNames,
+                'unit_roles' => $unitRoleAssignments,
                 'is_active' => !is_null($user->email_verified_at),
                 'created_at' => $user->created_at ? $user->created_at->format('d M Y') : '-',
             ];
@@ -326,9 +419,12 @@ class UserController extends Controller
             $rolesQuery->where('name', '!=', 'super_admin_yayasan');
         }
 
+        $unitAssignableRoles = Role::whereNotIn('name', self::GLOBAL_ROLES)->pluck('name');
+
         return Inertia::render('Yayasan/Users/Create', [
             'units' => $units,
             'roles' => $rolesQuery->pluck('name'),
+            'unitAssignableRoles' => $unitAssignableRoles,
             'isGlobalAdmin' => $isGlobalAdmin,
         ]);
     }
@@ -346,51 +442,87 @@ class UserController extends Controller
             'roles.*' => 'string|exists:roles,name',
             'role' => 'nullable|string|exists:roles,name',
             'unit_id' => 'nullable|exists:units,id',
+            'additional_unit_roles' => 'nullable|array',
+            'additional_unit_roles.*.unit_id' => 'required|integer|exists:units,id',
+            'additional_unit_roles.*.roles' => 'required|array|min:1',
+            'additional_unit_roles.*.roles.*' => 'string|exists:roles,name',
         ]);
 
+        $requestedRoles = array_values(array_unique($request->roles ?? ($request->role ? [$request->role] : [])));
+        $rawAdditional = $request->input('additional_unit_roles', []);
+
         if (!$isGlobalAdmin) {
-            if (empty($request->unit_id) || $request->unit_id != session('active_unit_id')) {
+            if (empty($request->unit_id) || (int) $request->unit_id !== (int) session('active_unit_id')) {
                 abort(403, 'Akses Ditolak: Anda tidak dapat membuat pengguna untuk unit lain.');
             }
+            if (!empty($rawAdditional)) {
+                abort(403, 'Akses Ditolak: Hanya Admin Yayasan yang dapat memberikan akses multi-unit.');
+            }
 
-            $disallowedRoles = ['super_admin_yayasan', 'admin_yayasan', 'pembina_yayasan', 'pengawas_yayasan', 'humas_yayasan', 'staff_yayasan'];
-            $requestedRoles = $request->roles ?? ($request->role ? [$request->role] : []);
             foreach ($requestedRoles as $r) {
-                if (in_array($r, $disallowedRoles)) {
+                if (in_array($r, self::GLOBAL_ROLES, true)) {
                     abort(403, 'Akses Ditolak: Anda tidak memiliki wewenang untuk memberikan peran global yayasan.');
                 }
             }
         }
 
-        $user = User::create([
-            'name' => $request->name,
-            'email' => $request->email,
-            'password' => Hash::make($request->password),
-            'email_verified_at' => now(), // Auto-verify since Admin created it
-        ]);
+        $primaryUnitId = $request->unit_id ? (int) $request->unit_id : null;
+        $additionalMap = $isGlobalAdmin ? $this->normalizeAdditionalUnitRoles($rawAdditional, $primaryUnitId) : [];
 
-        $roles = $request->roles ?? ($request->role ? [$request->role] : []);
-        $globalRoles = ['super_admin_yayasan', 'admin_yayasan', 'staff_yayasan', 'pengawas_yayasan', 'humas_yayasan'];
-
-        // Assign Role based on whether it is a global role or unit role
-        foreach ($roles as $r) {
-            if (in_array($r, $globalRoles)) {
-                setPermissionsTeamId(null);
-            } else {
-                setPermissionsTeamId($request->unit_id);
+        // If any additional entry matched primaryUnitId, merge its unit roles into primary roles
+        if ($isGlobalAdmin && $primaryUnitId !== null) {
+            foreach ($rawAdditional as $entry) {
+                if ((int) ($entry['unit_id'] ?? 0) === $primaryUnitId) {
+                    foreach ((array) ($entry['roles'] ?? []) as $extraRole) {
+                        if (!in_array($extraRole, self::GLOBAL_ROLES, true)) {
+                            $requestedRoles[] = $extraRole;
+                        }
+                    }
+                }
             }
-            $user->assignRole($r);
+            $requestedRoles = array_values(array_unique($requestedRoles));
         }
 
-        // Sync Profile Data if unit_id is provided
-        if ($request->unit_id) {
-            foreach ($roles as $role) {
-                $this->syncUserProfile($user, $role, $request->unit_id);
-            }
+        $previousTeamId = getPermissionsTeamId();
+
+        try {
+            \DB::transaction(function () use ($request, $requestedRoles, $primaryUnitId, $additionalMap) {
+                $user = User::create([
+                    'name' => $request->name,
+                    'email' => $request->email,
+                    'password' => Hash::make($request->password),
+                    'email_verified_at' => now(), // Auto-verify since Admin created it
+                ]);
+
+                // Assign Primary Unit & Global Roles
+                foreach ($requestedRoles as $r) {
+                    if (in_array($r, self::GLOBAL_ROLES, true)) {
+                        setPermissionsTeamId(null);
+                    } else {
+                        setPermissionsTeamId($primaryUnitId);
+                    }
+                    $user->assignRole($r);
+                }
+
+                // Assign Additional Unit Roles (Multi-Unit access without altering primary administrative profile)
+                foreach ($additionalMap as $extraUnitId => $extraRoles) {
+                    setPermissionsTeamId($extraUnitId);
+                    foreach ($extraRoles as $extraRole) {
+                        $user->assignRole($extraRole);
+                    }
+                }
+
+                // Sync Profile Data ONLY for primary unit_id
+                if ($primaryUnitId) {
+                    foreach ($requestedRoles as $role) {
+                        $this->syncUserProfile($user, $role, $primaryUnitId);
+                    }
+                }
+            });
+        } finally {
+            setPermissionsTeamId($previousTeamId);
+            app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
         }
-        
-        // Reset Team ID to avoid polluting current session
-        setPermissionsTeamId(session('active_unit_id'));
 
         return redirect()->route('yayasan.users.index')->with('success', 'User berhasil ditambahkan.');
     }
@@ -399,31 +531,58 @@ class UserController extends Controller
     {
         $currentUser = auth()->user();
         $isGlobalAdmin = $this->isGlobalAdminUser($currentUser);
+        $activeSessionUnitId = session('active_unit_id') ? (int) session('active_unit_id') : null;
 
         // Fetch all current roles & team_id
         $roleInfos = \DB::table('model_has_roles')
             ->join('roles', 'model_has_roles.role_id', '=', 'roles.id')
-            ->where('model_id', $user->id)
+            ->where('model_has_roles.model_id', $user->id)
+            ->where('model_has_roles.model_type', User::class)
             ->select('model_has_roles.team_id', 'roles.name as role_name')
             ->get();
-        
-        $currentRoles = $roleInfos->pluck('role_name')->toArray();
-        $targetUnitId = $roleInfos->first() ? $roleInfos->first()->team_id : null;
 
         if (!$isGlobalAdmin) {
-            if ($targetUnitId != session('active_unit_id')) {
+            if (!$activeSessionUnitId || !$this->userBelongsToUnit($user, $activeSessionUnitId)) {
                 abort(403, 'Akses Ditolak: Anda tidak memiliki akses untuk mengedit pengguna di unit lain.');
             }
+            $targetUnitId = $activeSessionUnitId;
+            $currentRoles = $roleInfos
+                ->filter(fn ($r) => (int) $r->team_id === $activeSessionUnitId)
+                ->pluck('role_name')
+                ->unique()
+                ->values()
+                ->all();
+            $additionalUnitRoles = [];
+        } else {
+            $targetUnitId = $this->resolvePrimaryUnitId($user, $roleInfos);
+            $currentRoles = $roleInfos
+                ->filter(fn ($r) => $r->team_id === null || in_array($r->role_name, self::GLOBAL_ROLES, true) || ($targetUnitId !== null && (int) $r->team_id === $targetUnitId))
+                ->pluck('role_name')
+                ->unique()
+                ->values()
+                ->all();
+
+            $additionalUnitRoles = $roleInfos
+                ->filter(fn ($r) => $r->team_id !== null && !in_array($r->role_name, self::GLOBAL_ROLES, true) && (int) $r->team_id !== $targetUnitId)
+                ->groupBy(fn ($r) => (int) $r->team_id)
+                ->map(fn ($group, $uId) => [
+                    'unit_id' => (int) $uId,
+                    'roles' => $group->pluck('role_name')->unique()->values()->all(),
+                ])
+                ->values()
+                ->all();
         }
 
-        $units = $isGlobalAdmin ? Unit::all() : Unit::where('id', session('active_unit_id'))->get();
+        $units = $isGlobalAdmin ? Unit::orderBy('id')->get() : Unit::where('id', $activeSessionUnitId)->get();
 
         $rolesQuery = Role::query();
         if (!$isGlobalAdmin) {
-            $rolesQuery->whereNotIn('name', ['super_admin_yayasan', 'admin_yayasan', 'pembina_yayasan', 'pengawas_yayasan', 'humas_yayasan', 'staff_yayasan']);
+            $rolesQuery->whereNotIn('name', self::GLOBAL_ROLES);
         } else {
             $rolesQuery->where('name', '!=', 'super_admin_yayasan');
         }
+
+        $unitAssignableRoles = Role::whereNotIn('name', self::GLOBAL_ROLES)->pluck('name');
 
         $user->load(['teacher_profile:id,user_id,photo', 'staff:id,user_id,photo', 'student:id,user_id,photo']);
 
@@ -433,8 +592,10 @@ class UserController extends Controller
             ]),
             'currentUnitId' => $targetUnitId,
             'currentRoles' => $currentRoles,
+            'additionalUnitRoles' => $additionalUnitRoles,
             'units' => $units,
             'roles' => $rolesQuery->pluck('name'),
+            'unitAssignableRoles' => $unitAssignableRoles,
             'isGlobalAdmin' => $isGlobalAdmin,
             'linkedProfiles' => $this->linkedProfiles($user),
         ]);
@@ -444,27 +605,7 @@ class UserController extends Controller
     {
         $currentUser = auth()->user();
         $isGlobalAdmin = $this->isGlobalAdminUser($currentUser);
-
-        $oldUnitId = \DB::table('model_has_roles')
-            ->where('model_id', $user->id)
-            ->value('team_id');
-
-        if (!$isGlobalAdmin) {
-            if ($oldUnitId != session('active_unit_id')) {
-                abort(403, 'Akses Ditolak: Anda tidak memiliki akses untuk mengubah pengguna di unit lain.');
-            }
-            if ($request->unit_id != session('active_unit_id')) {
-                abort(403, 'Akses Ditolak: Anda tidak dapat memindahkan pengguna ke unit lain.');
-            }
-
-            $disallowedRoles = ['super_admin_yayasan', 'admin_yayasan', 'pembina_yayasan', 'pengawas_yayasan', 'humas_yayasan', 'staff_yayasan'];
-            $requestedRoles = $request->roles ?? ($request->role ? [$request->role] : []);
-            foreach ($requestedRoles as $r) {
-                if (in_array($r, $disallowedRoles)) {
-                    abort(403, 'Akses Ditolak: Anda tidak memiliki wewenang untuk memberikan peran global yayasan.');
-                }
-            }
-        }
+        $activeSessionUnitId = session('active_unit_id') ? (int) session('active_unit_id') : null;
 
         $request->validate([
             'name' => 'required|string|max:255',
@@ -474,7 +615,32 @@ class UserController extends Controller
             'roles.*' => 'string|exists:roles,name',
             'role' => 'nullable|string|exists:roles,name',
             'unit_id' => 'nullable|exists:units,id',
+            'additional_unit_roles' => 'nullable|array',
+            'additional_unit_roles.*.unit_id' => 'required|integer|exists:units,id',
+            'additional_unit_roles.*.roles' => 'required|array|min:1',
+            'additional_unit_roles.*.roles.*' => 'string|exists:roles,name',
         ]);
+
+        $requestedRoles = array_values(array_unique($request->roles ?? ($request->role ? [$request->role] : [])));
+        $rawAdditional = $request->input('additional_unit_roles', []);
+
+        if (!$isGlobalAdmin) {
+            if (!$activeSessionUnitId || !$this->userBelongsToUnit($user, $activeSessionUnitId)) {
+                abort(403, 'Akses Ditolak: Anda tidak memiliki akses untuk mengubah pengguna di unit lain.');
+            }
+            if ((int) $request->unit_id !== $activeSessionUnitId) {
+                abort(403, 'Akses Ditolak: Anda tidak dapat memindahkan pengguna ke unit lain.');
+            }
+            if (!empty($rawAdditional)) {
+                abort(403, 'Akses Ditolak: Hanya Admin Yayasan yang dapat mengatur akses multi-unit.');
+            }
+
+            foreach ($requestedRoles as $r) {
+                if (in_array($r, self::GLOBAL_ROLES, true)) {
+                    abort(403, 'Akses Ditolak: Anda tidak memiliki wewenang untuk memberikan peran global yayasan.');
+                }
+            }
+        }
         
         $updateData = [
             'name' => $request->name,
@@ -514,37 +680,91 @@ class UserController extends Controller
             $updateData['profile_photo'] = $relativePath;
         }
 
-        $user->update($updateData);
+        $primaryUnitId = $request->unit_id ? (int) $request->unit_id : null;
+        $additionalMap = $isGlobalAdmin ? $this->normalizeAdditionalUnitRoles($rawAdditional, $primaryUnitId) : [];
 
-        $roles = $request->roles ?? ($request->role ? [$request->role] : []);
-        $globalRoles = ['super_admin_yayasan', 'admin_yayasan', 'staff_yayasan', 'pengawas_yayasan', 'humas_yayasan'];
-
-        // Revoke all previous roles to keep it clean (force delete from pivot)
-        \DB::table('model_has_roles')->where('model_id', $user->id)->delete();
-
-        foreach ($roles as $r) {
-            if (in_array($r, $globalRoles)) {
-                setPermissionsTeamId(null);
-            } else {
-                setPermissionsTeamId($request->unit_id);
+        // If any additional entry matched primaryUnitId, merge its unit roles into primary roles
+        if ($isGlobalAdmin && $primaryUnitId !== null) {
+            foreach ($rawAdditional as $entry) {
+                if ((int) ($entry['unit_id'] ?? 0) === $primaryUnitId) {
+                    foreach ((array) ($entry['roles'] ?? []) as $extraRole) {
+                        if (!in_array($extraRole, self::GLOBAL_ROLES, true)) {
+                            $requestedRoles[] = $extraRole;
+                        }
+                    }
+                }
             }
-            $user->assignRole($r);
+            $requestedRoles = array_values(array_unique($requestedRoles));
         }
 
-        if ($request->unit_id) {
-            // Sinkronkan seluruh profil pegawai (guru & staff) milik akun ini agar tidak terjadi double unit
-            \App\Modules\Academic\Models\Teacher::where('user_id', $user->id)
-                ->update(['unit_id' => $request->unit_id, 'full_name' => $user->name]);
-            \App\Modules\Employee\Models\Staff::where('user_id', $user->id)
-                ->update(['unit_id' => $request->unit_id, 'full_name' => $user->name]);
+        $previousTeamId = getPermissionsTeamId();
 
-            foreach ($roles as $role) {
-                $this->syncUserProfile($user, $role, $request->unit_id);
-            }
+        try {
+            \DB::transaction(function () use ($user, $updateData, $isGlobalAdmin, $activeSessionUnitId, $requestedRoles, $primaryUnitId, $additionalMap) {
+                $user->update($updateData);
+
+                if ($isGlobalAdmin) {
+                    // Global Admin manages full role set (primary + global + additional units)
+                    \DB::table('model_has_roles')
+                        ->where('model_id', $user->id)
+                        ->where('model_type', User::class)
+                        ->delete();
+
+                    foreach ($requestedRoles as $r) {
+                        if (in_array($r, self::GLOBAL_ROLES, true)) {
+                            setPermissionsTeamId(null);
+                        } else {
+                            setPermissionsTeamId($primaryUnitId);
+                        }
+                        $user->assignRole($r);
+                    }
+
+                    foreach ($additionalMap as $extraUnitId => $extraRoles) {
+                        setPermissionsTeamId($extraUnitId);
+                        foreach ($extraRoles as $extraRole) {
+                            $user->assignRole($extraRole);
+                        }
+                    }
+                } else {
+                    // Unit Admin only replaces roles for their own active unit, preserving roles in other units!
+                    \DB::table('model_has_roles')
+                        ->where('model_id', $user->id)
+                        ->where('model_type', User::class)
+                        ->where('team_id', $activeSessionUnitId)
+                        ->delete();
+
+                    setPermissionsTeamId($activeSessionUnitId);
+                    foreach ($requestedRoles as $r) {
+                        $user->assignRole($r);
+                    }
+                }
+
+                if ($primaryUnitId) {
+                    if ($isGlobalAdmin) {
+                        // Sync primary administrative profiles ONLY to primaryUnitId (additional units remain supervisory roles)
+                        \App\Modules\Academic\Models\Teacher::where('user_id', $user->id)
+                            ->update(['unit_id' => $primaryUnitId, 'full_name' => $user->name]);
+                        \App\Modules\Employee\Models\Staff::where('user_id', $user->id)
+                            ->update(['unit_id' => $primaryUnitId, 'full_name' => $user->name]);
+                    } else {
+                        // Unit admin only updates names of profiles already belonging to their active unit
+                        \App\Modules\Academic\Models\Teacher::where('user_id', $user->id)
+                            ->where('unit_id', $activeSessionUnitId)
+                            ->update(['full_name' => $user->name]);
+                        \App\Modules\Employee\Models\Staff::where('user_id', $user->id)
+                            ->where('unit_id', $activeSessionUnitId)
+                            ->update(['full_name' => $user->name]);
+                    }
+
+                    foreach ($requestedRoles as $role) {
+                        $this->syncUserProfile($user, $role, $primaryUnitId);
+                    }
+                }
+            });
+        } finally {
+            setPermissionsTeamId($previousTeamId);
+            app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
         }
-        
-        // Reset Team ID to prevent session pollution
-        setPermissionsTeamId(session('active_unit_id'));
 
         return redirect()->route('yayasan.users.index')->with('success', 'User berhasil diperbarui.');
     }
@@ -563,12 +783,18 @@ class UserController extends Controller
         $isGlobalAdmin = $this->isGlobalAdminUser($currentUser);
 
         if (!$isGlobalAdmin) {
-            $userUnitId = \DB::table('model_has_roles')
-                ->where('model_id', $user->id)
-                ->value('team_id');
-
-            if (!$userUnitId || (int) $userUnitId !== (int) session('active_unit_id')) {
+            $activeUnitId = (int) session('active_unit_id');
+            if (!$this->userBelongsToUnit($user, $activeUnitId)) {
                 abort(403, 'Akses Ditolak: Anda tidak dapat menghapus pengguna dari unit lain.');
+            }
+            $hasOtherUnitRoles = \DB::table('model_has_roles')
+                ->where('model_id', $user->id)
+                ->where('model_type', User::class)
+                ->whereNotNull('team_id')
+                ->where('team_id', '!=', $activeUnitId)
+                ->exists();
+            if ($hasOtherUnitRoles) {
+                return redirect()->back()->with('error', 'Pengguna ini memiliki akses multi-unit. Hubungi Admin Yayasan untuk menonaktifkan atau mengubah akses lintas unitnya.');
             }
         }
 
@@ -616,11 +842,8 @@ class UserController extends Controller
         $unitId = (int) $request->unit_id;
 
         if (!$isGlobalAdmin) {
-            $userUnitId = \DB::table('model_has_roles')
-                ->where('model_id', $user->id)
-                ->value('team_id');
-
-            if ($userUnitId != session('active_unit_id') || $unitId != session('active_unit_id')) {
+            $activeUnitId = (int) session('active_unit_id');
+            if (!$this->userBelongsToUnit($user, $activeUnitId) || $unitId !== $activeUnitId) {
                 abort(403, 'Akses Ditolak: Anda tidak dapat memindahkan pegawai ke unit lain.');
             }
         }
@@ -633,14 +856,25 @@ class UserController extends Controller
         \App\Modules\Employee\Models\Staff::where('user_id', $user->id)
             ->update(['unit_id' => $unitId, 'full_name' => $user->name]);
 
-        // 3. Update team_id in model_has_roles for non-global roles
-        $globalRoleNames = ['super_admin_yayasan', 'admin_yayasan', 'staff_yayasan', 'pengawas_yayasan', 'humas_yayasan'];
-        $globalRoleIds = \DB::table('roles')->whereIn('name', $globalRoleNames)->pluck('id')->toArray();
-
-        \DB::table('model_has_roles')
+        // 3. Only align roles safely if user does NOT hold intentional multi-unit assignments
+        $distinctTeams = \DB::table('model_has_roles')
             ->where('model_id', $user->id)
-            ->whereNotIn('role_id', $globalRoleIds)
-            ->update(['team_id' => $unitId]);
+            ->where('model_type', User::class)
+            ->whereNotNull('team_id')
+            ->distinct()
+            ->pluck('team_id');
+
+        if ($distinctTeams->count() <= 1) {
+            $globalRoleIds = \DB::table('roles')->whereIn('name', self::GLOBAL_ROLES)->pluck('id')->toArray();
+
+            \DB::table('model_has_roles')
+                ->where('model_id', $user->id)
+                ->where('model_type', User::class)
+                ->whereNotIn('role_id', $globalRoleIds)
+                ->update(['team_id' => $unitId]);
+        }
+
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
 
         $unit = \App\Modules\Yayasan\Models\Unit::find($unitId);
         $unitName = $unit ? $unit->name : "Unit #{$unitId}";
@@ -849,11 +1083,8 @@ class UserController extends Controller
         $isGlobalAdmin = $this->isGlobalAdminUser($currentUser);
 
         if (!$isGlobalAdmin) {
-            $userUnitId = \DB::table('model_has_roles')
-                ->where('model_id', $user->id)
-                ->value('team_id');
-
-            if ($userUnitId != session('active_unit_id')) {
+            $activeUnitId = (int) session('active_unit_id');
+            if (!$this->userBelongsToUnit($user, $activeUnitId)) {
                 abort(403, 'Akses Ditolak: Anda tidak dapat mereset password pengguna dari unit lain.');
             }
         }

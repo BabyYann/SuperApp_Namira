@@ -79,24 +79,18 @@ watch(() => page.url, () => {
     showUnitModal.value = false;
 });
 
-const canSwitchUnit = computed(() => {
-    return userRoles.value.some(r => ['super_admin_yayasan', 'admin_yayasan', 'pengawas_yayasan', 'humas_yayasan', 'staff_yayasan'].includes(r));
-});
-
 const availableUnits = computed(() => page.props.session?.available_units || []);
 const activeUnitId = computed(() => page.props.session?.active_unit_id);
 
+const canSwitchUnit = computed(() => availableUnits.value.length > 1);
+
 const isDaycare = computed(() => {
     const activeUnitName = (page.props.session?.active_unit_name || '').toLowerCase();
-    const userUnitName = (page.props.auth?.user?.unit?.name || '').toLowerCase();
-    return page.props.session?.is_daycare === true 
-        || page.props.session?.features?.daycare === true 
+    return page.props.session?.is_daycare === true
+        || page.props.session?.features?.daycare === true
         || activeUnitName.includes('daycare')
         || activeUnitName.includes('day care')
-        || activeUnitName.includes('pavlov')
-        || userUnitName.includes('daycare')
-        || userUnitName.includes('day care')
-        || userUnitName.includes('pavlov');
+        || activeUnitName.includes('pavlov');
 });
 
 const switchUnit = (unitId) => {

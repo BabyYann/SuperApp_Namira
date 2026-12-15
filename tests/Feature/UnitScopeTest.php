@@ -86,3 +86,112 @@ it('does not leak data between units', function () {
     $response->assertSee('Siswa A');
     $response->assertDontSee('Siswa B');
 });
+
+it('allows global admin to assign multi-unit roles without altering primary administrative profile', function () {
+    $tkDringu = createUnit(['name' => 'TK Namira Dringu', 'code' => 'TK-DRI']);
+    $kbDringu = createUnit(['name' => 'KB Namira Dringu', 'code' => 'KB-DRI']);
+    $pavlov = createUnit(['name' => 'PAVLOV', 'code' => 'PVO', 'unit_type' => 'daycare']);
+
+    createRole('kepala_sekolah');
+    createRole('admin_unit');
+
+    $superAdmin = createUserWithRole('super_admin_yayasan');
+    $principal = createUserWithRole('kepala_sekolah', $tkDringu->id);
+
+    $response = $this->actingAs($superAdmin)
+        ->put(route('yayasan.users.update', $principal->id), [
+            'name' => $principal->name,
+            'email' => $principal->email,
+            'unit_id' => $tkDringu->id,
+            'roles' => ['kepala_sekolah'],
+            'additional_unit_roles' => [
+                ['unit_id' => $kbDringu->id, 'roles' => ['kepala_sekolah']],
+                ['unit_id' => $pavlov->id, 'roles' => ['admin_unit']],
+            ],
+        ]);
+
+    $response->assertRedirect(route('yayasan.users.index'));
+    $response->assertSessionHas('success');
+
+    expect($principal->fresh()->canAccessUnit($tkDringu->id))->toBeTrue();
+    expect($principal->fresh()->canAccessUnit($kbDringu->id))->toBeTrue();
+    expect($principal->fresh()->canAccessUnit($pavlov->id))->toBeTrue();
+
+    $teamRolePairs = \Illuminate\Support\Facades\DB::table('model_has_roles')
+        ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
+        ->where('model_id', $principal->id)
+        ->get(['team_id', 'roles.name'])
+        ->map(fn ($r) => "{$r->team_id}:{$r->name}")
+        ->all();
+
+    expect($teamRolePairs)->toContain("{$tkDringu->id}:kepala_sekolah");
+    expect($teamRolePairs)->toContain("{$kbDringu->id}:kepala_sekolah");
+    expect($teamRolePairs)->toContain("{$pavlov->id}:admin_unit");
+});
+
+it('allows multi-unit principal to switch between authorized units and blocks unauthorized unit', function () {
+    $tkDringu = createUnit(['name' => 'TK Namira Dringu', 'code' => 'TK-DRI']);
+    $kbDringu = createUnit(['name' => 'KB Namira Dringu', 'code' => 'KB-DRI']);
+    $sdNamira = createUnit(['name' => 'SD Namira', 'code' => 'SD']);
+
+    createRole('kepala_sekolah');
+    createRole('admin_unit');
+
+    $principal = createUserWithRole('kepala_sekolah', $tkDringu->id);
+    $registrar = app(\Spatie\Permission\PermissionRegistrar::class);
+    $registrar->setPermissionsTeamId($kbDringu->id);
+    $principal->assignRole('admin_unit');
+    $registrar->setPermissionsTeamId(null);
+    $registrar->forgetCachedPermissions();
+
+    session(['active_unit_id' => $tkDringu->id]);
+
+    // Switch to authorized additional unit -> succeeds
+    $this->actingAs($principal)
+        ->post(route('yayasan.switch-unit'), ['unit_id' => $kbDringu->id])
+        ->assertRedirect();
+    expect((int) session('active_unit_id'))->toBe($kbDringu->id);
+
+    // Switch to unauthorized unit -> 403 Forbidden
+    $this->actingAs($principal)
+        ->post(route('yayasan.switch-unit'), ['unit_id' => $sdNamira->id])
+        ->assertForbidden();
+});
+
+it('preserves other unit roles when a unit admin edits a multi-unit user', function () {
+    $tkDringu = createUnit(['name' => 'TK Namira Dringu', 'code' => 'TK-DRI']);
+    $kbDringu = createUnit(['name' => 'KB Namira Dringu', 'code' => 'KB-DRI']);
+
+    createRole('kepala_sekolah');
+    createRole('admin_unit');
+
+    $tkUnitAdmin = createUserWithRole('admin_unit', $tkDringu->id);
+    $principal = createUserWithRole('kepala_sekolah', $tkDringu->id);
+
+    $registrar = app(\Spatie\Permission\PermissionRegistrar::class);
+    $registrar->setPermissionsTeamId($kbDringu->id);
+    $principal->assignRole('admin_unit');
+    $registrar->setPermissionsTeamId(null);
+    $registrar->forgetCachedPermissions();
+
+    session(['active_unit_id' => $tkDringu->id]);
+
+    $this->actingAs($tkUnitAdmin)
+        ->put(route('yayasan.users.update', $principal->id), [
+            'name' => 'Kepala TK Updated',
+            'email' => $principal->email,
+            'unit_id' => $tkDringu->id,
+            'roles' => ['kepala_sekolah'],
+        ])
+        ->assertRedirect(route('yayasan.users.index'));
+
+    // KB Dringu role must still exist intact
+    $kbRoleExists = \Illuminate\Support\Facades\DB::table('model_has_roles')
+        ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
+        ->where('model_id', $principal->id)
+        ->where('team_id', $kbDringu->id)
+        ->where('roles.name', 'admin_unit')
+        ->exists();
+
+    expect($kbRoleExists)->toBeTrue();
+});

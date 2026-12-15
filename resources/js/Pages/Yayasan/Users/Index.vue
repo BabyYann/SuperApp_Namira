@@ -498,7 +498,22 @@ const submitResetPassword = () => {
                                         </div>
                                     </td>
                                     <td class="p-6 align-middle">
-                                        <template v-if="user.units.length > 0">
+                                        <template v-if="user.unit_roles && user.unit_roles.length > 1">
+                                            <div class="flex flex-col gap-1.5">
+                                                <span
+                                                    v-for="ur in user.unit_roles"
+                                                    :key="ur.unit_id"
+                                                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50/70 text-teal-900 text-xs font-bold border border-teal-200/80 shadow-2xs w-fit"
+                                                >
+                                                    <BuildingOfficeIcon class="h-3.5 w-3.5 text-namira-teal shrink-0" />
+                                                    <span>{{ ur.unit_name }}</span>
+                                                    <span class="text-[10px] font-extrabold text-teal-700 bg-white/90 px-1.5 py-0.5 rounded border border-teal-200/70">
+                                                        {{ ur.roles.map(formatRoleName).join(', ') }}
+                                                    </span>
+                                                </span>
+                                            </div>
+                                        </template>
+                                        <template v-else-if="user.units.length > 0">
                                             <div class="flex flex-wrap gap-2">
                                                  <span v-for="unit in user.units" :key="unit" class="inline-flex items-center px-2.5 py-1 rounded-lg bg-white text-gray-600 text-xs font-bold border border-gray-200 shadow-sm">
                                                     <BuildingOfficeIcon class="mr-1.5 h-3 w-3 text-namira-teal" />

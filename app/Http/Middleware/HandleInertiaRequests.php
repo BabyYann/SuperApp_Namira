@@ -37,15 +37,29 @@ class HandleInertiaRequests extends Middleware
         $request->attributes->set('resolved_all_units', $allUnits);
 
         if ($user) {
-            // Fetch ALL roles once (ignoring Team Scope) and memoize on request for services
-            $allRoles = \DB::table('model_has_roles')
+            // Fetch user's role assignments once and resolve active-unit-scoped roles so frontend menus match backend Spatie team checks
+            $activeSessionUnitId = session('active_unit_id');
+            $roleRows = \DB::table('model_has_roles')
                 ->join('roles', 'model_has_roles.role_id', '=', 'roles.id')
                 ->where('model_has_roles.model_id', $user->id)
                 ->where('model_has_roles.model_type', get_class($user))
-                ->pluck('roles.name')
+                ->select('roles.name', 'model_has_roles.team_id')
+                ->get();
+
+            $scopedRoles = $roleRows
+                ->filter(function ($r) use ($activeSessionUnitId) {
+                    return $r->team_id === null
+                        || in_array($r->name, \App\Models\User::GLOBAL_ROLES, true)
+                        || ($activeSessionUnitId !== null && (int) $r->team_id === (int) $activeSessionUnitId);
+                })
+                ->pluck('name')
                 ->unique()
                 ->values()
                 ->toArray();
+
+            $allRoles = !empty($scopedRoles)
+                ? $scopedRoles
+                : $roleRows->pluck('name')->unique()->values()->toArray();
 
             $request->attributes->set('resolved_user_roles_' . $user->id, $allRoles);
 
@@ -123,6 +137,16 @@ class HandleInertiaRequests extends Middleware
                     }
                 }
 
+                // Strictly scope available_units to what this user is authorized to access
+                $authorizedUnits = $allUnits;
+                if ($user && !$user->hasGlobalRole()) {
+                    $authorizedUnits = $user->getUnitsAttribute();
+                    if ($activeUnit && !$authorizedUnits->contains('id', $activeUnit->id)) {
+                        $authorizedUnits = $authorizedUnits->push($activeUnit);
+                    }
+                    $authorizedUnits = $authorizedUnits->unique('id')->sortBy('id')->values();
+                }
+
                 return [
                     'active_unit_id' => $activeUnitId,
                     'active_unit_name' => $activeUnit?->name ?? 'Pilih Unit',
@@ -148,7 +172,7 @@ class HandleInertiaRequests extends Middleware
                         'counseling' => true,
                         'public_relations' => true,
                     ],
-                    'available_units' => $allUnits->map(function($u) {
+                    'available_units' => $authorizedUnits->map(function($u) {
                         return [
                             'id' => $u->id,
                             'name' => $u->name,

@@ -131,6 +131,13 @@ class AdminManagementApiController extends Controller
     public function switchUnit(Request $request, $id): JsonResponse
     {
         $unit = Unit::findOrFail($id);
+
+        if (!$request->user()->canAccessUnit((int) $unit->id)) {
+            return response()->json([
+                'message' => 'Akses Ditolak: Anda tidak memiliki akses ke unit ini.',
+            ], 403);
+        }
+
         $request->user()->currentAccessToken()?->delete();
 
         session(['active_unit_id' => $unit->id]);
