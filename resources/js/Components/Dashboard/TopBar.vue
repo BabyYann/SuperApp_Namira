@@ -44,6 +44,17 @@ const toggleDropdown = () => {
     }
 };
 
+const markRead = async (item) => {
+    if (!item || item.is_read) return;
+    try {
+        await axios.post(`/notifications/${item.id}/read`);
+        item.is_read = true;
+        unreadCount.value = Math.max(0, unreadCount.value - 1);
+    } catch (e) {
+        console.error('Failed to mark notification as read:', e);
+    }
+};
+
 const markAllRead = async () => {
     try {
         await axios.post('/notifications/read-all');
@@ -75,7 +86,7 @@ const quickApprove = async (item, status) => {
                 status: 'rejected',
                 reason: reason
             });
-            markRead(item);
+            await markRead(item);
             if (item.data) {
                 item.data.can_quick_approve = false;
                 item.data.processed_status = 'rejected';
@@ -96,7 +107,7 @@ const quickApprove = async (item, status) => {
             await axios.put(route('yayasan.attendance-approvals.update', attendanceId), {
                 status: 'approved',
             });
-            markRead(item);
+            await markRead(item);
             if (item.data) {
                 item.data.can_quick_approve = false;
                 item.data.processed_status = 'approved';

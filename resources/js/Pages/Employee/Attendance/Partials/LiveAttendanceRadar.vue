@@ -30,7 +30,7 @@ const viewPhoto = (emp) => {
 
 // Unit Switcher (Khusus Superadmin Yayasan)
 const switchUnit = (newUnitId) => {
-    router.get(route('attendance.index'), {
+    router.get(route('employee.attendance.index'), {
         unit_id: newUnitId,
         date: props.data?.date,
         tab: 'live',
@@ -43,7 +43,7 @@ const switchUnit = (newUnitId) => {
 // Date Switcher (Interactive Dropdown / Native Datepicker)
 const switchDate = (newDate) => {
     if (!newDate) return;
-    router.get(route('attendance.index'), {
+    router.get(route('employee.attendance.index'), {
         unit_id: props.data?.unit_id,
         date: newDate,
         tab: 'live',

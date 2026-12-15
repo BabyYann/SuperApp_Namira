@@ -49,8 +49,16 @@ class AttendanceController extends Controller
             'business_trip' => $calendarRecords->where('status', 'business_trip')->count(),
         ];
 
-        // Get allowed locations
-        $locations = AttendanceLocation::all(); 
+        // Get allowed active locations scoped to user's unit(s) (matching validateLocation)
+        $locationsQuery = AttendanceLocation::where('is_active', true);
+        $userUnits = $user->getUnitsAttribute();
+        if ($userUnits && $userUnits->count() > 0) {
+            $locationsQuery->whereIn('unit_id', $userUnits->pluck('id')->toArray());
+        }
+        $locations = $locationsQuery->get();
+        if ($locations->isEmpty()) {
+            $locations = AttendanceLocation::where('is_active', true)->get();
+        }
 
         // Get live unit attendance data for radar
         $liveAttendance = $this->getLiveAttendanceData($request, $user);
@@ -72,12 +80,18 @@ class AttendanceController extends Controller
     {
         $request->validate([
             'type' => 'required|in:present,business_trip,sick,permit',
-            'latitude' => 'nullable|required_if:type,present,business_trip|numeric',
-            'longitude' => 'nullable|required_if:type,present,business_trip|numeric',
+            'latitude' => 'nullable|required_if:type,present|numeric|between:-90,90',
+            'longitude' => 'nullable|required_if:type,present|numeric|between:-180,180',
             'photo' => 'nullable|required_if:type,present,business_trip|string', // Base64
             'note' => 'nullable|required_if:type,business_trip,sick,permit|string',
             'document' => 'nullable|file|mimes:jpg,jpeg,png,pdf,webp|max:10240', // For sick/permit (up to 10MB)
         ], [
+            'latitude.required_if' => 'Lokasi GPS belum terdeteksi. Pastikan izin lokasi aktif lalu ketuk "Perbarui lokasi".',
+            'longitude.required_if' => 'Lokasi GPS belum terdeteksi. Pastikan izin lokasi aktif lalu ketuk "Perbarui lokasi".',
+            'latitude.numeric' => 'Koordinat GPS (latitude) tidak valid. Silakan ketuk "Perbarui lokasi".',
+            'longitude.numeric' => 'Koordinat GPS (longitude) tidak valid. Silakan ketuk "Perbarui lokasi".',
+            'latitude.between' => 'Koordinat GPS (latitude) di luar jangkauan valid.',
+            'longitude.between' => 'Koordinat GPS (longitude) di luar jangkauan valid.',
             'document.uploaded' => 'File bukti izin/sakit gagal diunggah. Ukuran file terlalu besar atau melebihi kapasitas server.',
             'document.mimes' => 'Format file bukti harus berupa JPG, PNG, WebP, atau PDF.',
             'document.max' => 'Ukuran file dokumen bukti tidak boleh melebihi 10MB.',
@@ -312,27 +326,6 @@ class AttendanceController extends Controller
             \Illuminate\Support\Facades\Log::error('WebSocket broadcast check-in error: ' . $e->getMessage());
         }
 
-        // In-app notification: for sick/permit/business_trip (pending approval) → notify admin
-        if ($approvalStatus === 'pending') {
-            $statusLabel = [
-                'business_trip' => 'Dinas Luar',
-                'sick'          => 'Sakit',
-                'permit'        => 'Izin',
-            ][$status] ?? $status;
-
-            $units = $user->getUnitsAttribute();
-            $unitId = ($units && $units->isNotEmpty()) ? $units->first()->id : null;
-
-            NotificationDispatcher::sendToRoles(
-                ['admin_unit', 'kepala_sekolah', 'super_admin_yayasan', 'admin_yayasan'],
-                $unitId,
-                'Pengajuan Absensi Menunggu Persetujuan',
-                "{$user->name} mengajukan absensi {$statusLabel} pada " . Carbon::parse($today)->translatedFormat('d F Y') . ". Silakan verifikasi.",
-                'employee',
-                ['user_id' => $user->id]
-            );
-        }
-
         return redirect()->back()->with('success', 'Data absensi berhasil dikirim.');
     }
 
@@ -356,13 +349,20 @@ class AttendanceController extends Controller
             }
         }
 
+        $isWfoCheckOut = in_array($attendance->status, ['present', 'late']);
+
         $request->validate([
-            'latitude' => 'required|numeric',
-            'longitude' => 'required|numeric',
+            'latitude' => ($isWfoCheckOut ? 'required' : 'nullable') . '|numeric|between:-90,90',
+            'longitude' => ($isWfoCheckOut ? 'required' : 'nullable') . '|numeric|between:-180,180',
+        ], [
+            'latitude.required' => 'Lokasi GPS belum terdeteksi untuk absen pulang. Ketuk "Perbarui lokasi" terlebih dahulu.',
+            'longitude.required' => 'Lokasi GPS belum terdeteksi untuk absen pulang. Ketuk "Perbarui lokasi" terlebih dahulu.',
+            'latitude.numeric' => 'Koordinat GPS tidak valid. Silakan ketuk "Perbarui lokasi".',
+            'longitude.numeric' => 'Koordinat GPS tidak valid. Silakan ketuk "Perbarui lokasi".',
         ]);
 
         // Validate Location if WFO
-        if ($attendance->status === 'present' || $attendance->status === 'late') {
+        if ($isWfoCheckOut) {
              $location = $this->validateLocation($request->latitude, $request->longitude);
              if (!$location) {
                 return redirect()->back()->with('error', 'Anda berada di luar radius lokasi absensi.');
@@ -466,6 +466,10 @@ class AttendanceController extends Controller
 
     private function validateLocation($lat, $lng)
     {
+        if (!is_numeric($lat) || !is_numeric($lng)) {
+            return null;
+        }
+
         $user = auth()->user();
         $unitIds = [];
         if ($user) {

@@ -85,10 +85,25 @@ class AcademicApiController extends Controller
 
     public function students(Request $request): JsonResponse
     {
+        $user = $request->user();
         $unitId = $this->resolveUnitId($request);
         $academicYearId = $request->input('academic_year_id') ?? $this->getActiveYearId();
 
-        $query = Student::with(['classroom:id,name,level', 'academicYear:id,name'])
+        $canViewFinance = $user && $user->hasAnyRole([
+            'super_admin_yayasan', 'admin_yayasan', 'pembina_yayasan', 'pengawas_yayasan',
+            'admin_unit', 'kepala_sekolah', 'finance', 'staff_admin_keuangan',
+        ]);
+
+        $columns = [
+            'id', 'user_id', 'unit_id', 'classroom_id', 'academic_year_id',
+            'full_name', 'nis', 'nisn', 'gender', 'photo', 'parent_name', 'parent_phone',
+        ];
+        if ($canViewFinance) {
+            $columns[] = 'va_number';
+        }
+
+        $query = Student::select($columns)
+            ->with(['classroom:id,name,level', 'academicYear:id,name'])
             ->where('unit_id', $unitId);
 
         if ($academicYearId) {
@@ -96,10 +111,11 @@ class AcademicApiController extends Controller
         }
 
         if ($search = $request->input('search')) {
-            $query->where(function ($q) use ($search) {
-                $q->where('full_name', 'like', "%{$search}%")
-                  ->orWhere('nis', 'like', "%{$search}%")
-                  ->orWhere('nisn', 'like', "%{$search}%");
+            $escaped = addcslashes(trim($search), '%_\\');
+            $query->where(function ($q) use ($escaped) {
+                $q->where('full_name', 'like', "%{$escaped}%")
+                  ->orWhere('nis', 'like', "%{$escaped}%")
+                  ->orWhere('nisn', 'like', "%{$escaped}%");
             });
         }
 
@@ -112,7 +128,7 @@ class AcademicApiController extends Controller
         }
 
         $students = $query->orderBy('full_name')
-            ->paginate($request->input('per_page', 30));
+            ->paginate(min((int) $request->input('per_page', 30), 100));
 
         $classrooms = Classroom::where('unit_id', $unitId)
             ->orderBy('level')->orderBy('name')

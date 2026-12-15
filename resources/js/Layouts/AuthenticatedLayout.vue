@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, watch, onMounted } from 'vue';
 import Sidebar from '@/Components/Dashboard/Sidebar.vue';
 import TopBar from '@/Components/Dashboard/TopBar.vue';
 import OfflineStatusBanner from '@/Components/OfflineStatusBanner.vue';
@@ -13,8 +13,8 @@ import Swal from 'sweetalert2';
 
 window.Pusher = Pusher;
 
-// Detect Mobile Screen (Tablet & Below)
-const isMobile = useMediaQuery('(max-width: 768px)');
+// Detect Mobile Screen (strictly < 768px so it never collides with Tailwind md: / min-width: 768px)
+const isMobile = useMediaQuery('(max-width: 767px)');
 
 const isSidebarOpen = ref(true);
 
@@ -23,6 +23,43 @@ const toggleSidebar = () => {
 };
 
 const page = usePage();
+
+// Global non-blocking Flash Toast Stack (never collides with page-level Swal modals)
+const flashToasts = ref([]);
+let flashToastSeq = 0;
+
+const pushFlashToast = (type, message) => {
+    if (!message || typeof message !== 'string') return;
+    const id = ++flashToastSeq;
+    flashToasts.value.push({ id, type, message });
+    setTimeout(() => {
+        dismissFlashToast(id);
+    }, type === 'error' ? 6500 : 4500);
+};
+
+const dismissFlashToast = (id) => {
+    flashToasts.value = flashToasts.value.filter((t) => t.id !== id);
+};
+
+let lastFlashSig = '';
+let lastFlashAt = 0;
+
+watch(
+    () => page.props.flash,
+    (flash) => {
+        if (!flash) return;
+        const sig = JSON.stringify([flash.success, flash.error, flash.warning, flash.info]);
+        const now = Date.now();
+        if (sig === lastFlashSig && now - lastFlashAt < 400) return;
+        lastFlashSig = sig;
+        lastFlashAt = now;
+        if (flash.success) pushFlashToast('success', flash.success);
+        if (flash.error) pushFlashToast('error', flash.error);
+        if (flash.warning) pushFlashToast('warning', flash.warning);
+        if (flash.info) pushFlashToast('info', flash.info);
+    },
+    { immediate: true }
+);
 
 const loadFirebaseScripts = () => {
     return new Promise((resolve) => {
@@ -357,6 +394,47 @@ onMounted(() => {
 
 <template>
     <OfflineStatusBanner />
+
+    <!-- Global Flash Toast Notifications (Desktop & Mobile) -->
+    <Teleport to="body">
+        <div
+            v-if="flashToasts.length > 0"
+            class="fixed top-4 right-4 z-[120] flex flex-col gap-2.5 max-w-sm w-[calc(100vw-2rem)] pointer-events-none"
+            role="status"
+            aria-live="polite"
+        >
+            <div
+                v-for="toast in flashToasts"
+                :key="toast.id"
+                class="pointer-events-auto flex items-start gap-3 px-4 py-3.5 rounded-2xl shadow-xl border backdrop-blur-md text-sm font-medium transition-all"
+                :class="{
+                    'bg-emerald-50/95 border-emerald-200 text-emerald-900': toast.type === 'success',
+                    'bg-rose-50/95 border-rose-200 text-rose-900': toast.type === 'error',
+                    'bg-amber-50/95 border-amber-200 text-amber-900': toast.type === 'warning',
+                    'bg-sky-50/95 border-sky-200 text-sky-900': toast.type === 'info',
+                }"
+            >
+                <span
+                    class="w-2.5 h-2.5 rounded-full mt-1.5 shrink-0"
+                    :class="{
+                        'bg-emerald-500': toast.type === 'success',
+                        'bg-rose-500': toast.type === 'error',
+                        'bg-amber-500': toast.type === 'warning',
+                        'bg-sky-500': toast.type === 'info',
+                    }"
+                ></span>
+                <p class="flex-1 leading-snug text-xs sm:text-sm font-semibold">{{ toast.message }}</p>
+                <button
+                    type="button"
+                    @click="dismissFlashToast(toast.id)"
+                    class="shrink-0 opacity-60 hover:opacity-100 text-current px-1 leading-none font-bold cursor-pointer"
+                    aria-label="Tutup notifikasi"
+                >
+                    ✕
+                </button>
+            </div>
+        </div>
+    </Teleport>
 
     <!-- Mobile Layout (Native-Like PWA) -->
     <MobileAppShell v-if="isMobile">

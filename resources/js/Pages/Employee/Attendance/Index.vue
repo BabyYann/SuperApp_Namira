@@ -172,25 +172,71 @@
                     </div>
 
                     <!-- Proximity Alert Banner -->
-                    <div v-if="isWithinRadius" class="p-3 bg-emerald-50 border border-emerald-100 rounded-xl flex items-start gap-2.5 text-left">
+                    <div v-if="activeTab === 'business_trip'" class="p-3 bg-sky-50 border border-sky-100 rounded-xl flex items-start gap-2.5 text-left">
+                        <InformationCircleIcon class="w-5 h-5 text-sky-600 shrink-0 mt-0.5" />
+                        <div class="flex-1 min-w-0">
+                            <div class="flex flex-wrap items-center justify-between gap-1.5">
+                                <p class="text-xs font-bold text-sky-800">
+                                    Lokasi Bebas (Dinas Luar)
+                                </p>
+                                <span v-if="hasValidLocation" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                    GPS aktif{{ currentCoords.accuracy ? ` (±${currentCoords.accuracy}m)` : '' }}
+                                </span>
+                                <span v-else-if="isLocating" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-700">
+                                    Mencari GPS...
+                                </span>
+                                <span v-else class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                                    GPS opsional (tidak terdeteksi)
+                                </span>
+                            </div>
+                            <p class="text-[11px] text-sky-700 mt-0.5">
+                                Presensi penugasan dinas di luar sekolah dengan melampirkan foto selfie &amp; keterangan kegiatan.
+                            </p>
+                            <p v-if="!hasValidLocation && geoError" class="text-[11px] text-amber-800 mt-1.5 bg-amber-50/90 border border-amber-200/80 rounded-lg px-2.5 py-1.5">
+                                {{ geoError.message }} Anda tetap dapat mengajukan Dinas Luar dengan foto selfie &amp; keterangan untuk diverifikasi atasan.
+                            </p>
+                        </div>
+                    </div>
+                    <div v-else-if="!hasValidLocation && isLocating" class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-start gap-2.5 text-left">
+                        <ArrowPathIcon class="w-5 h-5 text-[#00584b] animate-spin shrink-0 mt-0.5" />
+                        <div>
+                            <p class="text-xs font-bold text-slate-800">
+                                Mencari lokasi GPS Anda...
+                            </p>
+                            <p class="text-[11px] text-slate-600 mt-0.5">
+                                Mohon tunggu sebentar, sistem sedang mengunci koordinat lokasi perangkat Anda.
+                            </p>
+                        </div>
+                    </div>
+                    <div v-else-if="!hasValidLocation && geoError" class="p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2.5 text-left">
+                        <ExclamationTriangleIcon class="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                        <div class="flex-1 min-w-0 space-y-1.5">
+                            <p class="text-xs font-bold text-amber-900">
+                                {{ geoError.title }}
+                            </p>
+                            <p class="text-[11px] text-amber-800 leading-relaxed">
+                                {{ geoError.message }}
+                            </p>
+                            <button
+                                @click="refreshLocation"
+                                type="button"
+                                :disabled="isLocating"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold transition active:scale-95 cursor-pointer disabled:opacity-50"
+                            >
+                                <ArrowPathIcon class="w-3.5 h-3.5" :class="isLocating ? 'animate-spin' : ''" />
+                                <span>Coba Ambil Lokasi Lagi</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div v-else-if="hasValidLocation && isWithinRadius" class="p-3 bg-emerald-50 border border-emerald-100 rounded-xl flex items-start gap-2.5 text-left">
                         <CheckCircleIcon class="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
                         <div>
                             <p class="text-xs font-bold text-emerald-800">
                                 Di dalam jangkauan ({{ nearestLocation?.name }})
                             </p>
                             <p class="text-[11px] text-emerald-600 mt-0.5">
-                                Anda berada di area presensi dan siap untuk melakukan absensi.
-                            </p>
-                        </div>
-                    </div>
-                    <div v-else-if="activeTab === 'business_trip'" class="p-3 bg-sky-50 border border-sky-100 rounded-xl flex items-start gap-2.5 text-left">
-                        <InformationCircleIcon class="w-5 h-5 text-sky-600 shrink-0 mt-0.5" />
-                        <div>
-                            <p class="text-xs font-bold text-sky-800">
-                                Lokasi Bebas (Dinas Luar)
-                            </p>
-                            <p class="text-[11px] text-sky-600 mt-0.5">
-                                Presensi penugasan dinas di luar sekolah dengan melampirkan foto selfie & keterangan kegiatan.
+                                Jarak {{ distanceToNearest ?? 0 }} m{{ currentCoords.accuracy ? ` · Akurasi ±${currentCoords.accuracy} m` : '' }}. Anda siap melakukan absensi.
                             </p>
                         </div>
                     </div>
@@ -198,10 +244,10 @@
                         <ExclamationCircleIcon class="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
                         <div>
                             <p class="text-xs font-bold text-rose-700">
-                                Di luar jangkauan (Jarak: {{ distanceToNearest ? distanceToNearest + ' m' : 'Menghitung...' }})
+                                Di luar jangkauan ({{ distanceToNearest !== null ? `Jarak: ${distanceToNearest} m` : 'Lokasi belum terdeteksi' }})
                             </p>
                             <p class="text-[11px] text-rose-600 mt-0.5">
-                                Anda berada di luar area presensi sekolah.
+                                {{ nearestLocation ? `Anda berada di luar radius ${nearestLocation.radius || 100}m dari ${nearestLocation.name}.` : 'Ketuk "Perbarui lokasi" untuk mengambil ulang posisi GPS.' }}
                             </p>
                         </div>
                     </div>
@@ -223,7 +269,7 @@
 
                         <!-- Camera View / Capture -->
                         <div v-if="isCameraOpen" class="relative w-full max-w-xs mx-auto aspect-[3/4] bg-slate-900 rounded-2xl overflow-hidden border-2 border-slate-700 shadow-lg flex items-center justify-center mb-3">
-                            <video ref="videoRef" autoplay playsinline class="w-full h-full object-cover"></video>
+                            <video ref="videoRef" autoplay playsinline muted class="w-full h-full object-cover"></video>
                             <canvas ref="canvasRef" class="hidden"></canvas>
                             
                             <div class="absolute bottom-4 left-0 right-0 flex items-center justify-center gap-4">
@@ -832,8 +878,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 defineOptions({ layout: AuthenticatedLayout });
 import LiveAttendanceRadar from './Partials/LiveAttendanceRadar.vue';
 import { Head, useForm, router } from '@inertiajs/vue3';
-import { ref, onMounted, computed, watch } from 'vue';
-import { useGeolocation } from '@vueuse/core';
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import Swal from 'sweetalert2';
@@ -1028,8 +1073,151 @@ const formatDateShort = (dateStr) => {
     return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
 };
 
-// Geolocation
-const { coords, resume } = useGeolocation({ enableHighAccuracy: true });
+// Single-source-of-truth Geolocation State (iOS Safari + Android safe; avoids VueUse Infinity bug)
+const currentCoords = ref({ latitude: null, longitude: null, accuracy: null });
+const hasValidLocation = computed(() =>
+    Number.isFinite(currentCoords.value.latitude) && Number.isFinite(currentCoords.value.longitude)
+);
+const geoError = ref(null);
+let geoWatchId = null;
+
+const isIosDevice = computed(() => {
+    if (typeof navigator === 'undefined') return false;
+    return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+});
+
+const buildGeoError = (err) => {
+    const code = err?.code;
+    if (code === 1) {
+        return {
+            code: 1,
+            title: 'Izin Lokasi Diblokir Browser',
+            message: isIosDevice.value
+                ? 'Aktifkan lokasi iPhone di Pengaturan → Privasi & Keamanan → Layanan Lokasi → Situs Web Safari → pilih "Saat Menggunakan Aplikasi" & aktifkan "Lokasi Tepat", lalu buka langsung di Safari.'
+                : 'Izin akses lokasi ditolak. Aktifkan izin Lokasi untuk namiraschool.com pada pengaturan browser Anda lalu muat ulang halaman.',
+        };
+    }
+    if (code === 2) {
+        return {
+            code: 2,
+            title: 'Sinyal GPS Tidak Tersedia',
+            message: 'Perangkat belum berhasil membaca posisi (sering terjadi di dalam ruangan tanpa sinyal seluler). Coba mendekat ke jendela/area terbuka lalu ketuk "Coba Ambil Lokasi Lagi".',
+        };
+    }
+    if (code === 3) {
+        return {
+            code: 3,
+            title: 'Waktu Pencarian Lokasi Habis',
+            message: 'GPS membutuhkan waktu terlalu lama untuk mengunci posisi. Ketuk "Coba Ambil Lokasi Lagi" untuk mencoba ulang.',
+        };
+    }
+    return {
+        code: 0,
+        title: 'Gagal Mendeteksi Lokasi',
+        message: 'Browser tidak dapat mengakses layanan lokasi perangkat. Pastikan GPS aktif dan buka aplikasi melalui HTTPS.',
+    };
+};
+
+const requestPositionOnce = (options) => {
+    return new Promise((resolve, reject) => {
+        if (typeof navigator === 'undefined' || !navigator.geolocation) {
+            reject({ code: 0 });
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(resolve, reject, options);
+    });
+};
+
+const stopGeoWatch = () => {
+    if (geoWatchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(geoWatchId);
+        geoWatchId = null;
+    }
+};
+
+const applyPosition = (pos) => {
+    const lat = pos?.coords?.latitude;
+    const lng = pos?.coords?.longitude;
+    const acc = pos?.coords?.accuracy;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        return false;
+    }
+    currentCoords.value = {
+        latitude: lat,
+        longitude: lng,
+        accuracy: Number.isFinite(acc) ? Math.round(acc) : null,
+    };
+    geoError.value = null;
+    updateUserLocation(lat, lng);
+    return true;
+};
+
+const startGeoWatch = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    stopGeoWatch();
+    geoWatchId = navigator.geolocation.watchPosition(
+        (pos) => {
+            applyPosition(pos);
+        },
+        (err) => {
+            // Only surface watch error if we do not already have a valid lock
+            if (!hasValidLocation.value) {
+                geoError.value = buildGeoError(err);
+            }
+        },
+        { enableHighAccuracy: true, timeout: 20000, maximumAge: 15000 }
+    );
+};
+
+const locateUser = async () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        geoError.value = buildGeoError({ code: 0 });
+        return false;
+    }
+
+    isLocating.value = true;
+    try {
+        // 1. Try high-accuracy GPS first (8s timeout)
+        const pos = await requestPositionOnce({
+            enableHighAccuracy: true,
+            timeout: 8000,
+            maximumAge: 15000,
+        });
+        applyPosition(pos);
+        startGeoWatch();
+        return true;
+    } catch (highAccErr) {
+        // If permission explicitly denied, do not retry low-accuracy
+        if (highAccErr?.code === 1) {
+            if (!hasValidLocation.value) {
+                geoError.value = buildGeoError(highAccErr);
+            }
+            return false;
+        }
+        // 2. Fallback to Wi-Fi / network positioning (essential for iPhones indoors without cellular signal)
+        try {
+            const fallbackPos = await requestPositionOnce({
+                enableHighAccuracy: false,
+                timeout: 12000,
+                maximumAge: 60000,
+            });
+            applyPosition(fallbackPos);
+            startGeoWatch();
+            return true;
+        } catch (fallbackErr) {
+            if (!hasValidLocation.value) {
+                geoError.value = buildGeoError(fallbackErr);
+            }
+            return false;
+        }
+    } finally {
+        isLocating.value = false;
+        if (map.value) {
+            map.value.invalidateSize();
+        }
+    }
+};
 
 // Map & Layer Refs
 const mapContainer = ref(null);
@@ -1233,13 +1421,12 @@ const distanceToNearest = ref(null);
 // Initialize Map & Geolocation
 onMounted(() => {
     initMap();
-    resume();
+    locateUser();
 });
 
-watch(coords, (newCoords) => {
-    if (newCoords.latitude && newCoords.longitude) {
-        updateUserLocation(newCoords.latitude, newCoords.longitude);
-    }
+onBeforeUnmount(() => {
+    stopGeoWatch();
+    stopCamera();
 });
 
 // Keep map responsive when tabs change
@@ -1248,8 +1435,8 @@ watch([mainTab, activeTab], async () => {
         setTimeout(() => {
             if (map.value) {
                 map.value.invalidateSize();
-                if (coords.value?.latitude && coords.value?.longitude) {
-                    updateMapPolyline(coords.value.latitude, coords.value.longitude);
+                if (hasValidLocation.value) {
+                    updateMapPolyline(currentCoords.value.latitude, currentCoords.value.longitude);
                 }
             }
         }, 150);
@@ -1296,15 +1483,18 @@ const initMap = () => {
             .bindPopup(`<b>${loc.name}</b><br>Radius: ${loc.radius}m`);
     });
 
-    if (coords.value?.latitude && coords.value?.longitude) {
-        updateUserLocation(coords.value.latitude, coords.value.longitude);
+    if (hasValidLocation.value) {
+        updateUserLocation(currentCoords.value.latitude, currentCoords.value.longitude);
     }
 };
 
 const updateUserLocation = (lat, lng) => {
-    if (!map.value) return;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
     form.latitude = lat;
     form.longitude = lng;
+    checkProximity(lat, lng);
+
+    if (!map.value) return;
 
     const userDotIcon = L.divIcon({
         className: 'custom-user-dot',
@@ -1352,7 +1542,7 @@ const updateMapPolyline = (userLat, userLng) => {
             opacity: 0.85
         }).addTo(map.value);
 
-        const distStr = distanceToNearest.value ? `Jarak: ${distanceToNearest.value} m` : 'Menghitung...';
+        const distStr = distanceToNearest.value !== null ? `Jarak: ${distanceToNearest.value} m` : 'Menghitung...';
         const midLat = (officeLat + userLat) / 2;
         const midLng = (officeLng + userLng) / 2;
 
@@ -1370,47 +1560,38 @@ const updateMapPolyline = (userLat, userLng) => {
 };
 
 const checkProximity = (lat, lng) => {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !props.locations || props.locations.length === 0) {
+        isWithinRadius.value = false;
+        distanceToNearest.value = null;
+        return;
+    }
+
     let minDistance = Infinity;
     let closest = null;
     let inRange = false;
 
     props.locations.forEach(loc => {
-        const dist = getDistanceFromLatLonInM(lat, lng, loc.latitude, loc.longitude);
-        if (dist < minDistance) {
+        const locLat = Number(loc.latitude);
+        const locLng = Number(loc.longitude);
+        if (!Number.isFinite(locLat) || !Number.isFinite(locLng)) return;
+
+        const dist = getDistanceFromLatLonInM(lat, lng, locLat, locLng);
+        if (Number.isFinite(dist) && dist < minDistance) {
             minDistance = dist;
             closest = loc;
         }
-        if (dist <= loc.radius) inRange = true;
+        if (Number.isFinite(dist) && dist <= (Number(loc.radius) || 100)) {
+            inRange = true;
+        }
     });
 
     isWithinRadius.value = inRange;
     nearestLocation.value = closest;
-    distanceToNearest.value = Math.round(minDistance);
+    distanceToNearest.value = Number.isFinite(minDistance) ? Math.round(minDistance) : null;
 };
 
 const refreshLocation = () => {
-    isLocating.value = true;
-    if (navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
-            (pos) => {
-                isLocating.value = false;
-                const { latitude, longitude } = pos.coords;
-                updateUserLocation(latitude, longitude);
-                if (map.value) {
-                    map.value.invalidateSize();
-                }
-            },
-            (err) => {
-                isLocating.value = false;
-                console.warn('Geolocation refresh error:', err);
-                resume();
-            },
-            { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-        );
-    } else {
-        isLocating.value = false;
-        resume();
-    }
+    locateUser();
 };
 
 // Haversine formula
@@ -1438,33 +1619,83 @@ const startCamera = async () => {
 
 const takePhoto = () => {
     if (!videoRef.value || !canvasRef.value) return;
+    const rawW = videoRef.value.videoWidth;
+    const rawH = videoRef.value.videoHeight;
+    if (!rawW || !rawH) {
+        Swal.fire({
+            icon: 'warning',
+            title: 'Kamera Belum Siap',
+            text: 'Tunggu 1 detik sampai tampilan kamera muncul, lalu ambil foto kembali.',
+            confirmButtonColor: '#00584b',
+        });
+        return;
+    }
+
+    const maxDim = 800;
+    let targetW = rawW;
+    let targetH = rawH;
+    if (rawW > rawH && rawW > maxDim) {
+        targetH = Math.round((rawH * maxDim) / rawW);
+        targetW = maxDim;
+    } else if (rawH >= rawW && rawH > maxDim) {
+        targetW = Math.round((rawW * maxDim) / rawH);
+        targetH = maxDim;
+    }
+
     const context = canvasRef.value.getContext('2d');
-    canvasRef.value.width = videoRef.value.videoWidth;
-    canvasRef.value.height = videoRef.value.videoHeight;
-    context.drawImage(videoRef.value, 0, 0);
-    const dataUrl = canvasRef.value.toDataURL('image/jpeg', 0.8);
+    canvasRef.value.width = targetW;
+    canvasRef.value.height = targetH;
+    context.drawImage(videoRef.value, 0, 0, targetW, targetH);
+    const dataUrl = canvasRef.value.toDataURL('image/jpeg', 0.78);
     photoPreview.value = dataUrl;
     form.photo = dataUrl;
     stopCamera();
 };
 
 const stopCamera = () => {
-    if (stream.value) stream.value.getTracks().forEach(track => track.stop());
+    if (stream.value) {
+        stream.value.getTracks().forEach(track => track.stop());
+        stream.value = null;
+    }
     isCameraOpen.value = false;
 };
 
 // Check-in submission
-const submitCheckIn = (type) => {
+const submitCheckIn = async (type) => {
     form.type = type;
 
-    if (coords.value?.latitude && coords.value?.longitude) {
-        form.latitude = coords.value.latitude;
-        form.longitude = coords.value.longitude;
+    // For business_trip, do one quick opportunistic GPS attempt if not locked yet (non-blocking if unavailable)
+    if (type === 'business_trip' && !hasValidLocation.value && !isLocating.value) {
+        try {
+            const quickPos = await requestPositionOnce({
+                enableHighAccuracy: false,
+                timeout: 3000,
+                maximumAge: 60000,
+            });
+            applyPosition(quickPos);
+        } catch (_) {
+            // Proceed gracefully without coordinates for business_trip
+        }
+    }
+
+    if (hasValidLocation.value) {
+        form.latitude = currentCoords.value.latitude;
+        form.longitude = currentCoords.value.longitude;
     } else {
         form.latitude = null;
         form.longitude = null;
     }
-    
+
+    if (type === 'present' && !hasValidLocation.value) {
+        Swal.fire({
+            icon: 'warning',
+            title: geoError.value?.title || 'Lokasi GPS Belum Terdeteksi',
+            text: geoError.value?.message || 'Pastikan izin lokasi aktif lalu ketuk "Perbarui lokasi" sebelum absen WFO.',
+            confirmButtonColor: '#00584b',
+        });
+        return;
+    }
+
     if (type === 'present' && !isWithinRadius.value) {
         Swal.fire({
             icon: 'warning',
@@ -1522,6 +1753,25 @@ const submitCheckIn = (type) => {
 
 // Check-out submission
 const submitCheckOut = (attendanceId) => {
+    const isWfo = props.todayAttendance?.status !== 'business_trip';
+    if (isWfo && !hasValidLocation.value) {
+        Swal.fire({
+            icon: 'warning',
+            title: geoError.value?.title || 'Lokasi GPS Belum Terdeteksi',
+            text: geoError.value?.message || 'Ketuk "Perbarui lokasi" terlebih dahulu sebelum absen pulang.',
+            confirmButtonColor: '#00584b',
+        });
+        return;
+    }
+
+    if (hasValidLocation.value) {
+        form.latitude = currentCoords.value.latitude;
+        form.longitude = currentCoords.value.longitude;
+    } else {
+        form.latitude = null;
+        form.longitude = null;
+    }
+
     Swal.fire({
         title: 'Absen Pulang?',
         text: 'Pastikan pekerjaan hari ini sudah selesai.',

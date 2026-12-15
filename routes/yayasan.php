@@ -42,6 +42,7 @@ Route::prefix('yayasan')->name('yayasan.')->middleware(['role:super_admin_yayasa
     Route::post('classrooms/{classroom}/add-student', [\App\Modules\Academic\Controllers\ClassroomController::class, 'addStudent'])->name('classrooms.add-student');
     Route::delete('classrooms/{classroom}/remove-student/{student}', [\App\Modules\Academic\Controllers\ClassroomController::class, 'removeStudent'])->name('classrooms.remove-student');
     Route::resource('classrooms', \App\Modules\Academic\Controllers\ClassroomController::class)->except(['create', 'edit']);
+    Route::post('students/import', [\App\Modules\Academic\Controllers\StudentController::class, 'import'])->name('students.import');
     Route::post('students/import-va', [\App\Modules\Academic\Controllers\StudentController::class, 'importVa'])->name('students.import-va');
     Route::post('students/import-excel', [\App\Modules\Academic\Controllers\StudentController::class, 'importExcel'])->name('students.import-excel');
     Route::post('students/bulk-update-year', [\App\Modules\Academic\Controllers\StudentController::class, 'bulkUpdateYear'])->name('students.bulk-update-year');

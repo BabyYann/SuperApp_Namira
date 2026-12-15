@@ -109,8 +109,8 @@ const domainProfileRoute = computed(() => {
     if (roles.includes('student') || roles.includes('siswa')) {
         return route('student.academic');
     }
-    if (roles.includes('staff') || roles.includes('karyawan')) {
-        if (user.staff?.id) return route('employee.staff.show', user.staff.id);
+    if (roles.some(r => ['staff', 'karyawan', 'staff_unit', 'staff_yayasan'].includes(r))) {
+        if (user.staff?.id) return route('yayasan.staff.show', user.staff.id);
     }
     return null;
 });
@@ -119,7 +119,7 @@ const domainProfileLabel = computed(() => {
     const roles = normalizedRoles.value;
     if (roles.some(r => ['teacher', 'guru', 'guru_alquran', 'koordinator_alquran'].includes(r))) return 'Data Guru';
     if (roles.includes('student') || roles.includes('siswa')) return 'Data Akademik';
-    if (roles.includes('staff')) return 'Data Pegawai';
+    if (roles.some(r => ['staff', 'karyawan', 'staff_unit', 'staff_yayasan'].includes(r))) return 'Data Pegawai';
     return 'Profil Detail';
 });
 

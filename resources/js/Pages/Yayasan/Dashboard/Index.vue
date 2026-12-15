@@ -687,7 +687,7 @@ const eventTypeLabels = {
                         <div class="w-10 h-10 rounded-xl bg-teal-50 text-teal-600 border border-teal-100 flex items-center justify-center shadow-2xs group-hover:scale-105 transition-transform"><AcademicCapIcon class="w-5 h-5 stroke-[2.2]" /></div>
                         <span class="text-[10px] font-bold text-slate-700 tracking-tight leading-tight">Akademik</span>
                     </Link>
-                    <Link :href="safeRoute('yayasan.employee.index', {}, '#')" class="flex flex-col items-center gap-1 group active:scale-90 transition-transform">
+                    <Link :href="safeRoute('yayasan.staff.index', {}, '#')" class="flex flex-col items-center gap-1 group active:scale-90 transition-transform">
                         <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center shadow-2xs group-hover:scale-105 transition-transform"><UsersIcon class="w-5 h-5 stroke-[2.2]" /></div>
                         <span class="text-[10px] font-bold text-slate-700 tracking-tight leading-tight">Pegawai</span>
                     </Link>

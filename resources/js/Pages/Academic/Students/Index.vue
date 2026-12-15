@@ -3,7 +3,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 
 defineOptions({ layout: AuthenticatedLayout });
 import { Head, useForm, router, Link } from '@inertiajs/vue3';
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { useMediaQuery } from '@vueuse/core';
 
 const isDesktop = useMediaQuery('(min-width: 768px)');
@@ -15,11 +15,11 @@ import Pagination from '@/Components/Pagination.vue';
 import { 
     MagnifyingGlassIcon, FunnelIcon, ArrowPathIcon, ArrowUpTrayIcon, 
     PlusIcon, UserIcon, EnvelopeIcon, EyeIcon, PencilSquareIcon, 
-    TrashIcon, CameraIcon, ExclamationTriangleIcon, CheckCircleIcon,
+    TrashIcon, CameraIcon, ExclamationTriangleIcon,
     DocumentTextIcon, ArrowPathRoundedSquareIcon,
-    ChatBubbleLeftRightIcon, ArrowLeftIcon, AcademicCapIcon,
+    ArrowLeftIcon, AcademicCapIcon,
     SparklesIcon, BuildingOffice2Icon, XMarkIcon,
-    AdjustmentsHorizontalIcon, ChevronRightIcon, UserGroupIcon, PhoneIcon
+    AdjustmentsHorizontalIcon, ChevronRightIcon, UserGroupIcon
 } from '@heroicons/vue/24/outline';
 import { compressImageFile } from '@/Utils/imageCompressor';
 
@@ -30,6 +30,14 @@ const props = defineProps({
     activeYear: Object,
     filters: Object,
     canManage: {
+        type: Boolean,
+        default: false,
+    },
+    canViewFinance: {
+        type: Boolean,
+        default: false,
+    },
+    canEditVa: {
         type: Boolean,
         default: false,
     },
@@ -53,10 +61,19 @@ const props = defineProps({
 // State
 const searchQuery = ref(props.filters?.search || '');
 const genderFilter = ref(props.filters?.gender || '');
-const classFilter = ref(props.filters?.classroom_id || '');
-const yearFilter = ref(props.filters?.academic_year_id || '');
+const classFilter = ref(props.filters?.classroom_id ? String(props.filters.classroom_id) : '');
+const yearFilter = ref(props.filters?.academic_year_id ? String(props.filters.academic_year_id) : '');
 const activeScope = ref(props.activeScope || (props.isHomeroom ? 'homeroom' : 'all'));
-const showFilter = ref(!!(props.filters?.gender || props.filters?.academic_year_id));
+const showFilter = ref(Boolean(
+    props.filters?.gender ||
+    props.filters?.academic_year_id ||
+    (props.activeScope !== 'homeroom' && props.filters?.classroom_id)
+));
+let isSyncingFromProps = false;
+
+const toggleFilter = () => {
+    showFilter.value = !showFilter.value;
+};
 
 const showModal = ref(false);
 const showImportModal = ref(false);
@@ -144,17 +161,46 @@ const performSearch = debounce(() => {
 }, 300);
 
 watch([searchQuery, genderFilter, classFilter, yearFilter], () => {
+    if (isSyncingFromProps) return;
+    // If Walas explicitly picks another class on desktop, switch scope to 'all' so the filter takes effect
+    if (
+        props.isHomeroom &&
+        props.homeroomClass &&
+        activeScope.value === 'homeroom' &&
+        classFilter.value &&
+        String(classFilter.value) !== String(props.homeroomClass.id)
+    ) {
+        activeScope.value = 'all';
+    }
     performSearch();
 });
 
+watch(
+    () => [props.filters, props.activeScope],
+    ([newFilters, newScope]) => {
+        isSyncingFromProps = true;
+        searchQuery.value = newFilters?.search || '';
+        genderFilter.value = newFilters?.gender || '';
+        classFilter.value = newFilters?.classroom_id ? String(newFilters.classroom_id) : '';
+        yearFilter.value = newFilters?.academic_year_id ? String(newFilters.academic_year_id) : '';
+        activeScope.value = newScope || (props.isHomeroom ? 'homeroom' : 'all');
+        setTimeout(() => {
+            isSyncingFromProps = false;
+        }, 0);
+    },
+    { deep: true }
+);
+
 const switchScope = (scope) => {
     if (activeScope.value === scope) return;
+    isSyncingFromProps = true;
     activeScope.value = scope;
     if (scope === 'homeroom' && props.homeroomClass) {
-        classFilter.value = props.homeroomClass.id;
+        classFilter.value = String(props.homeroomClass.id);
     } else {
         classFilter.value = '';
     }
+    isSyncingFromProps = false;
     performSearch();
 };
 
@@ -167,10 +213,11 @@ const setGenderFilter = (gender) => {
 };
 
 const setClassFilter = (classId) => {
-    if (classFilter.value === classId) {
+    const idStr = String(classId);
+    if (String(classFilter.value) === idStr) {
         classFilter.value = '';
     } else {
-        classFilter.value = classId;
+        classFilter.value = idStr;
     }
 };
 
@@ -183,7 +230,7 @@ const goToDetail = (student) => {
 const openWhatsApp = (student) => {
     const phone = student.parent_phone || student.guardian_phone;
     if (phone) {
-        window.open(formatWhatsappLink(phone, student.full_name), '_blank');
+        window.open(formatWhatsappLink(phone, student.full_name), '_blank', 'noopener,noreferrer');
     }
 };
 
@@ -192,6 +239,7 @@ const clearSearch = () => {
 };
 
 const resetFilter = () => {
+    isSyncingFromProps = true;
     genderFilter.value = '';
     classFilter.value = '';
     yearFilter.value = '';
@@ -201,21 +249,34 @@ const resetFilter = () => {
     } else {
         activeScope.value = 'all';
     }
+    isSyncingFromProps = false;
+    performSearch();
 };
 
-const hasActiveFilters = computed(() => {
-    return Boolean(
-        searchQuery.value || 
-        genderFilter.value || 
-        (activeScope.value === 'all' && classFilter.value) || 
-        yearFilter.value
-    );
+const activeFilterCount = computed(() => {
+    let count = 0;
+    if (genderFilter.value) count++;
+    if (yearFilter.value) count++;
+    if (activeScope.value === 'all' && classFilter.value) count++;
+    return count;
 });
+
+const hasActiveFilters = computed(() => {
+    return Boolean(searchQuery.value || activeFilterCount.value > 0);
+});
+
+const revokePhotoPreview = () => {
+    if (photoPreview.value && photoPreview.value.startsWith('blob:')) {
+        URL.revokeObjectURL(photoPreview.value);
+    }
+};
 
 // Modal Methods
 const openCreateModal = () => {
     isEditing.value = false;
+    revokePhotoPreview();
     form.reset();
+    form.clearErrors();
     form.gender = 'L';
     photoPreview.value = null;
     showModal.value = true;
@@ -223,13 +284,15 @@ const openCreateModal = () => {
 
 const openEditModal = (student) => {
     isEditing.value = true;
+    revokePhotoPreview();
+    form.clearErrors();
     form.id = student.id;
-    form.full_name = student.full_name;
+    form.full_name = student.full_name || '';
     form.email = student.user?.email || '';
-    form.nis = student.nis;
-    form.nisn = student.nisn;
+    form.nis = student.nis || '';
+    form.nisn = student.nisn || '';
     form.va_number = student.va_number || '';
-    form.gender = student.gender;
+    form.gender = student.gender || 'L';
     form.classroom_id = student.classroom_id || '';
     form.pob = student.pob || '';
     form.dob = student.dob || '';
@@ -238,16 +301,37 @@ const openEditModal = (student) => {
     form.parent_phone = student.parent_phone || '';
     form.guardian_name = student.guardian_name || '';
     form.guardian_phone = student.guardian_phone || '';
-    form.photo = null; 
+    form.photo = null;
     photoPreview.value = student.photo ? `/storage/${student.photo}` : null;
     showModal.value = true;
 };
 
 const closeModal = () => {
     showModal.value = false;
+    revokePhotoPreview();
     form.reset();
+    form.clearErrors();
     photoPreview.value = null;
 };
+
+const handleKeydown = (e) => {
+    if (e.key !== 'Escape') return;
+    if (showModal.value) closeModal();
+    else if (showImportModal.value) showImportModal.value = false;
+    else if (showVaImportModal.value) showVaImportModal.value = false;
+    else if (showExcelImportModal.value) showExcelImportModal.value = false;
+    else if (showDeleteConfirm.value) showDeleteConfirm.value = false;
+    else if (showMobileFilterSheet.value) showMobileFilterSheet.value = false;
+};
+
+onMounted(() => {
+    window.addEventListener('keydown', handleKeydown);
+});
+
+onBeforeUnmount(() => {
+    window.removeEventListener('keydown', handleKeydown);
+    revokePhotoPreview();
+});
 
 const isCompressing = ref(false);
 
@@ -258,10 +342,12 @@ const handlePhotoUpload = async (e) => {
     isCompressing.value = true;
     try {
         const compressedFile = await compressImageFile(file, 1000, 0.8);
+        revokePhotoPreview();
         form.photo = compressedFile;
         photoPreview.value = URL.createObjectURL(compressedFile);
     } catch (err) {
         console.error('Photo compression error:', err);
+        revokePhotoPreview();
         form.photo = file;
         photoPreview.value = URL.createObjectURL(file);
     } finally {
@@ -271,13 +357,20 @@ const handlePhotoUpload = async (e) => {
 
 const submit = () => {
     if (isEditing.value) {
-        router.post(route('yayasan.students.update', form.id), {
+        form.transform((data) => ({
+            ...data,
             _method: 'put',
-            ...form.data(),
-            photo: form.photo,
-        }, { onSuccess: () => closeModal() });
+        })).post(route('yayasan.students.update', form.id), {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => closeModal(),
+        });
     } else {
-        form.post(route('yayasan.students.store'), { onSuccess: () => closeModal() });
+        form.post(route('yayasan.students.store'), {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => closeModal(),
+        });
     }
 };
 
@@ -287,70 +380,88 @@ const confirmDelete = (student) => {
 };
 
 const deleteItem = () => {
-    if (!itemToDelete.value) return;
+    if (!itemToDelete.value || deleteForm.processing) return;
     deleteForm.delete(route('yayasan.students.destroy', itemToDelete.value.id), {
+        preserveScroll: true,
         onSuccess: () => {
             showDeleteConfirm.value = false;
             itemToDelete.value = null;
-        }
+        },
     });
 };
 
 // Import Methods
 const openImportModal = () => {
     importForm.reset();
+    importForm.clearErrors();
     showImportModal.value = true;
 };
 
 const handleImportFile = (e) => {
-    importForm.file = e.target.files[0];
+    importForm.file = e.target.files?.[0] || null;
+    importForm.clearErrors('file');
 };
 
 const submitImport = () => {
-    router.post(route('yayasan.students.import'), {
-        file: importForm.file
-    }, {
+    if (!importForm.file || importForm.processing) return;
+    importForm.post(route('yayasan.students.import'), {
         forceFormData: true,
-        onSuccess: () => showImportModal.value = false,
+        preserveScroll: true,
+        onSuccess: () => {
+            showImportModal.value = false;
+            importForm.reset();
+        },
     });
 };
 
 // VA Import Methods
 const openVaImportModal = () => {
     vaImportForm.reset();
+    vaImportForm.clearErrors();
     showVaImportModal.value = true;
 };
 
 const handleVaImportFile = (e) => {
-    vaImportForm.file = e.target.files[0];
+    vaImportForm.file = e.target.files?.[0] || null;
+    vaImportForm.clearErrors('file');
 };
 
 const submitVaImport = () => {
-    router.post(route('yayasan.students.import-va'), {
-        file: vaImportForm.file
-    }, {
+    if (!vaImportForm.file || vaImportForm.processing) return;
+    vaImportForm.post(route('yayasan.students.import-va'), {
         forceFormData: true,
-        onSuccess: () => showVaImportModal.value = false,
+        preserveScroll: true,
+        onSuccess: () => {
+            showVaImportModal.value = false;
+            vaImportForm.reset();
+        },
     });
 };
 
 // Excel Import Methods
 const openExcelImportModal = () => {
     excelImportForm.reset();
+    excelImportForm.clearErrors();
     showExcelImportModal.value = true;
 };
 
 const handleExcelImportFile = (e) => {
-    excelImportForm.file = e.target.files[0];
+    excelImportForm.file = e.target.files?.[0] || null;
+    excelImportForm.clearErrors('file');
 };
 
 const submitExcelImport = () => {
-    router.post(route('yayasan.students.import-excel'), {
-        file: excelImportForm.file,
-        classroom_id: excelImportForm.classroom_id || null
-    }, {
+    if (!excelImportForm.file || excelImportForm.processing) return;
+    excelImportForm.transform((data) => ({
+        file: data.file,
+        classroom_id: data.classroom_id || null,
+    })).post(route('yayasan.students.import-excel'), {
         forceFormData: true,
-        onSuccess: () => showExcelImportModal.value = false,
+        preserveScroll: true,
+        onSuccess: () => {
+            showExcelImportModal.value = false;
+            excelImportForm.reset();
+        },
     });
 };
 </script>
@@ -359,19 +470,25 @@ const submitExcelImport = () => {
     <Head title="Manajemen Siswa" />
 
     <div>
-        <header class="hidden md:block mb-8"><div class="flex items-center justify-between">
-                <!-- Top Row: Title & Description -->
+        <div class="py-3 md:py-6 max-w-7xl mx-auto space-y-4 md:space-y-6">
+            <header class="hidden md:flex items-end justify-between gap-4">
                 <div>
-                    <h2 class="font-bold text-2xl bg-gradient-to-r from-gray-800 to-gray-600 bg-clip-text text-transparent dark:from-white dark:to-gray-400 leading-tight">
-                        Database Siswa
-                    </h2>
-                    <p class="text-sm text-gray-500 mt-1">
-                        Total Data: <span class="font-bold text-namira-teal">{{ students.total }} Siswa</span>
+                    <div class="flex items-center gap-2.5">
+                        <h2 class="font-bold text-2xl text-slate-900 leading-tight tracking-tight">
+                            Database Siswa
+                        </h2>
+                        <span v-if="activeUnit" class="px-2.5 py-0.5 rounded-lg bg-teal-50 text-teal-800 text-xs font-bold border border-teal-200/70">
+                            {{ activeUnit.name }}
+                        </span>
+                    </div>
+                    <p class="text-sm text-slate-500 mt-1">
+                        Total Unit: <span class="font-bold text-namira-teal">{{ totalUnitStudents ?? students.total }} Siswa</span>
+                        <span v-if="hasActiveFilters || students.total !== totalUnitStudents" class="text-slate-500">
+                            · Menampilkan <strong class="text-slate-800">{{ students.total }}</strong> hasil filter
+                        </span>
                     </p>
                 </div>
-        </div></header>
-
-        <div class="py-3 md:py-6 max-w-7xl mx-auto space-y-4 md:space-y-6">
+            </header>
 
             <!-- 📱 NATIVE MOBILE VIEW (block md:hidden) -->
             <div v-if="!isDesktop" class="-mx-4 -mt-3 space-y-3.5 pb-8">
@@ -401,6 +518,7 @@ const submitExcelImport = () => {
                     <!-- Add Button: STRICTLY GUARDED by canManage! -->
                     <button 
                         v-if="canManage"
+                        type="button"
                         @click="openCreateModal"
                         class="px-3 py-1.5 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-extrabold text-xs rounded-xl shadow-xs flex items-center gap-1 active:scale-95 transition-all shrink-0"
                     >
@@ -543,7 +661,7 @@ const submitExcelImport = () => {
                                 @click="setClassFilter(cls.id)"
                                 type="button"
                                 class="px-3.5 py-1.5 rounded-full font-black text-xs shrink-0 transition-all border shadow-2xs"
-                                :class="classFilter === cls.id 
+                                :class="String(classFilter) === String(cls.id) 
                                     ? 'bg-teal-700 text-white border-teal-700' 
                                     : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'"
                             >
@@ -662,6 +780,26 @@ const submitExcelImport = () => {
                                 </div>
                             </div>
                         </div>
+
+                        <!-- Mobile Admin Quick Actions -->
+                        <div v-if="canManage" class="pt-2.5 border-t border-slate-100/80 flex items-center justify-end gap-2" @click.stop>
+                            <button
+                                type="button"
+                                @click="openEditModal(student)"
+                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200/70 active:scale-95 transition"
+                            >
+                                <PencilSquareIcon class="w-3.5 h-3.5" />
+                                <span>Edit</span>
+                            </button>
+                            <button
+                                type="button"
+                                @click="confirmDelete(student)"
+                                class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200/70 active:scale-95 transition"
+                            >
+                                <TrashIcon class="w-3.5 h-3.5" />
+                                <span>Hapus</span>
+                            </button>
+                        </div>
                     </div>
 
                     <!-- Pagination Mobile -->
@@ -730,10 +868,10 @@ const submitExcelImport = () => {
                                 <button 
                                     v-for="cls in classrooms"
                                     :key="'sheet-'+cls.id"
-                                    @click="classFilter = cls.id"
+                                    @click="classFilter = String(cls.id)"
                                     type="button"
                                     class="px-3 py-1.5 rounded-xl text-xs font-black transition border"
-                                    :class="classFilter === cls.id ? 'bg-teal-700 text-white border-teal-700' : 'bg-slate-50 text-slate-600 border-slate-200'"
+                                    :class="String(classFilter) === String(cls.id) ? 'bg-teal-700 text-white border-teal-700' : 'bg-slate-50 text-slate-600 border-slate-200'"
                                 >
                                     {{ cls.name }}
                                 </button>
@@ -811,165 +949,228 @@ const submitExcelImport = () => {
                 </div>
 
                 <!-- Toolbar -->
-                <div class="flex flex-col md:flex-row items-center gap-4">
+                <div class="flex flex-col md:flex-row items-center gap-3">
                     <!-- Search Bar -->
                     <div class="relative group flex-1 w-full">
-                        <div class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-400 group-focus-within:text-namira-teal transition-colors">
+                        <div class="absolute inset-y-0 left-0 flex items-center pl-3.5 pointer-events-none text-slate-400 group-focus-within:text-namira-teal transition-colors">
                              <MagnifyingGlassIcon v-if="!isLoading" class="w-5 h-5" />
                              <ArrowPathIcon v-else class="animate-spin h-5 w-5 text-namira-teal" />
                         </div>
                         <input 
                             v-model="searchQuery"
                             type="text" 
-                            placeholder="Cari Nama / NIS..." 
-                            class="pl-10 pr-4 py-2.5 w-full bg-white/50 backdrop-blur-sm border-white/50 rounded-2xl text-sm focus:border-namira-teal focus:ring focus:ring-namira-teal/20 transition-all shadow-sm hover:shadow-md h-[46px]"
+                            placeholder="Cari Nama, NIS, NISN, Email, atau Ortu..." 
+                            class="pl-10 pr-10 py-2.5 w-full bg-white border border-slate-200 text-slate-800 placeholder:text-slate-400 rounded-2xl text-sm focus:border-namira-teal focus:ring focus:ring-namira-teal/20 transition-all shadow-xs hover:border-slate-300 h-[46px]"
                         >
+                        <button
+                            v-if="searchQuery"
+                            type="button"
+                            @click="clearSearch"
+                            class="absolute inset-y-0 right-0 flex items-center pr-3 text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+                            aria-label="Hapus pencarian"
+                            title="Hapus pencarian"
+                        >
+                            <XMarkIcon class="w-4 h-4 stroke-[2.2]" />
+                        </button>
                     </div>
 
                     <!-- Filter Toggle -->
-                    <button @click="toggleFilter" class="px-4 py-2.5 bg-white/50 backdrop-blur-sm border border-white/50 text-gray-600 rounded-2xl text-sm font-bold hover:bg-white hover:shadow-md transition-all flex items-center justify-center gap-2 active:scale-95 h-[46px]" :class="{'border-namira-teal text-namira-teal bg-teal-50/50': showFilter}">
+                    <button
+                        type="button"
+                        @click="toggleFilter"
+                        :aria-expanded="showFilter"
+                        class="px-4 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-2xl text-sm font-bold hover:bg-slate-50 hover:border-slate-300 transition-all flex items-center justify-center gap-2 active:scale-95 h-[46px] cursor-pointer relative shrink-0"
+                        :class="{'!border-namira-teal !text-namira-teal !bg-teal-50/70': showFilter || activeFilterCount > 0}"
+                    >
                         <FunnelIcon class="w-5 h-5" />
                         <span class="hidden md:inline">Filter</span>
+                        <span
+                            v-if="activeFilterCount > 0"
+                            class="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full text-[11px] font-extrabold bg-namira-teal text-white leading-none"
+                        >
+                            {{ activeFilterCount }}
+                        </span>
                     </button>
 
-                    <!-- Import & Management Buttons (Only for canManage) -->
-                    <template v-if="canManage">
-                        <!-- Import VA Button -->
-                        <button @click="openVaImportModal" class="px-4 py-2.5 bg-blue-50 text-blue-600 border border-blue-100 rounded-2xl text-sm font-bold hover:bg-blue-100 transition-all flex items-center gap-2 active:scale-95 h-[46px]" title="Update VA Massal">
+                    <!-- Import & Management Buttons (Only for canManage / canEditVa) -->
+                    <template v-if="canManage || canEditVa">
+                        <!-- Import VA Button (Strictly Finance/Admin roles) -->
+                        <button v-if="canEditVa" type="button" @click="openVaImportModal" class="px-4 py-2.5 bg-blue-50 text-blue-700 border border-blue-200/80 rounded-2xl text-sm font-bold hover:bg-blue-100 transition-all flex items-center gap-2 active:scale-95 h-[46px] cursor-pointer shrink-0" title="Update VA Massal">
                             <ArrowPathRoundedSquareIcon class="w-5 h-5" />
                             <span class="hidden md:inline">Update VA</span>
                         </button>
 
-                        <!-- Import CSV Button -->
-                        <button @click="openImportModal" class="px-4 py-2.5 bg-gray-50 text-gray-600 border border-gray-200 rounded-2xl text-sm font-bold hover:bg-gray-100 transition-all flex items-center gap-2 active:scale-95 h-[46px]" title="Import CSV">
-                            <ArrowUpTrayIcon class="w-5 h-5" />
-                            <span class="hidden md:inline">CSV</span>
-                        </button>
+                        <template v-if="canManage">
+                            <!-- Import CSV Button -->
+                            <button type="button" @click="openImportModal" class="px-4 py-2.5 bg-white text-slate-700 border border-slate-200 rounded-2xl text-sm font-bold hover:bg-slate-50 transition-all flex items-center gap-2 active:scale-95 h-[46px] cursor-pointer shrink-0" title="Import CSV">
+                                <ArrowUpTrayIcon class="w-5 h-5" />
+                                <span class="hidden md:inline">CSV</span>
+                            </button>
 
-                        <!-- Import Excel Button -->
-                        <button @click="openExcelImportModal" class="px-4 py-2.5 bg-emerald-50 text-emerald-600 border border-emerald-100 rounded-2xl text-sm font-bold hover:bg-emerald-100 transition-all flex items-center gap-2 active:scale-95 h-[46px]" title="Import dari Excel">
-                            <ArrowUpTrayIcon class="w-5 h-5" />
-                            <span class="hidden md:inline">Excel</span>
-                        </button>
+                            <!-- Import Excel Button -->
+                            <button type="button" @click="openExcelImportModal" class="px-4 py-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200/80 rounded-2xl text-sm font-bold hover:bg-emerald-100 transition-all flex items-center gap-2 active:scale-95 h-[46px] cursor-pointer shrink-0" title="Import dari Excel">
+                                <ArrowUpTrayIcon class="w-5 h-5" />
+                                <span class="hidden md:inline">Excel</span>
+                            </button>
 
-                        <!-- Add Button -->
-                        <button 
-                            @click="openCreateModal"
-                            class="px-6 py-2.5 bg-namira-teal text-white rounded-2xl font-bold shadow-lg shadow-namira-teal/30 hover:bg-teal-600 hover:-translate-y-0.5 transition-all duration-300 flex items-center gap-2 whitespace-nowrap active:scale-95 h-[46px]"
-                        >
-                            <PlusIcon class="w-5 h-5" />
-                            <span>Tambah Siswa</span>
-                        </button>
+                            <!-- Add Button -->
+                            <button 
+                                type="button"
+                                @click="openCreateModal"
+                                class="px-5 py-2.5 bg-namira-teal text-white rounded-2xl font-bold shadow-md shadow-namira-teal/25 hover:bg-teal-700 hover:-translate-y-0.5 transition-all duration-200 flex items-center gap-2 whitespace-nowrap active:scale-95 h-[46px] cursor-pointer shrink-0"
+                            >
+                                <PlusIcon class="w-5 h-5" />
+                                <span>Tambah Siswa</span>
+                            </button>
+                        </template>
                     </template>
                 </div>
                 
-                <div v-if="showFilter" class="mb-6 px-6 py-4 bg-white/80 backdrop-blur-xl rounded-2xl border border-white/50 shadow-sm flex flex-wrap items-center gap-4 animate-fade-in-down">
+                <div v-if="showFilter" class="px-5 py-4 bg-white rounded-2xl border border-slate-200/90 shadow-xs flex flex-wrap items-center gap-4">
                     <div class="flex items-center gap-2">
-                        <span class="text-sm font-bold text-gray-600">Tahun:</span>
-                        <select v-model="yearFilter" class="px-3 py-1.5 rounded-xl text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal bg-white/50">
+                        <label for="desktop-year-filter" class="text-xs font-bold text-slate-600 uppercase tracking-wide">Tahun:</label>
+                        <select id="desktop-year-filter" v-model="yearFilter" class="px-3 py-1.5 rounded-xl text-sm border-slate-200 text-slate-800 focus:border-namira-teal focus:ring-namira-teal bg-slate-50/70">
                             <option value="">Semua Tahun</option>
-                            <option v-for="year in academicYears" :key="year.id" :value="year.id">
+                            <option v-for="year in academicYears" :key="year.id" :value="String(year.id)">
                                 {{ year.name }} {{ year.is_active ? '(Aktif)' : '' }}
                             </option>
                         </select>
                     </div>
                     <div class="flex items-center gap-2">
-                        <span class="text-sm font-bold text-gray-600">Gender:</span>
-                        <select v-model="genderFilter" class="px-3 py-1.5 rounded-xl text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal bg-white/50">
+                        <label for="desktop-gender-filter" class="text-xs font-bold text-slate-600 uppercase tracking-wide">Gender:</label>
+                        <select id="desktop-gender-filter" v-model="genderFilter" class="px-3 py-1.5 rounded-xl text-sm border-slate-200 text-slate-800 focus:border-namira-teal focus:ring-namira-teal bg-slate-50/70">
                             <option value="">Semua</option>
                             <option value="L">Laki-laki</option>
                             <option value="P">Perempuan</option>
                         </select>
                     </div>
                     <div class="flex items-center gap-2">
-                        <span class="text-sm font-bold text-gray-600">Kelas:</span>
-                        <select v-model="classFilter" class="px-3 py-1.5 rounded-xl text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal bg-white/50">
+                        <label for="desktop-class-filter" class="text-xs font-bold text-slate-600 uppercase tracking-wide">Kelas:</label>
+                        <select id="desktop-class-filter" v-model="classFilter" class="px-3 py-1.5 rounded-xl text-sm border-slate-200 text-slate-800 focus:border-namira-teal focus:ring-namira-teal bg-slate-50/70">
                             <option value="">Semua Kelas</option>
-                            <option v-for="cls in classrooms" :key="cls.id" :value="cls.id">{{ cls.name }}</option>
+                            <option v-for="cls in classrooms" :key="cls.id" :value="String(cls.id)">{{ cls.name }}</option>
                         </select>
                     </div>
-                    <button @click="resetFilter" class="ml-auto text-xs text-red-500 hover:text-red-700 font-bold hover:underline">
+                    <button v-if="hasActiveFilters" type="button" @click="resetFilter" class="ml-auto px-3 py-1.5 rounded-xl text-xs text-rose-600 bg-rose-50 hover:bg-rose-100 font-bold transition-colors cursor-pointer">
                         Reset Filter
                     </button>
                 </div>
 
                 <!-- Main Content Container -->
-                <div class="bg-white/80 backdrop-blur-xl rounded-3xl shadow-sm border border-white/50 overflow-hidden">
+                <div class="bg-white rounded-3xl shadow-xs border border-slate-200/80 overflow-hidden">
                     <!-- Student Table -->
-                    <div class="overflow-x-auto">
+                    <div tabindex="0" role="region" aria-label="Daftar Database Siswa" class="overflow-x-auto">
                         <table class="w-full text-sm text-left">
-                            <thead class="text-xs text-gray-500 uppercase bg-white/50 border-b border-gray-100">
+                            <thead class="text-xs text-slate-500 uppercase bg-slate-50/90 border-b border-slate-200/80">
                                 <tr>
-                                    <th class="px-6 py-5 font-extrabold tracking-wider">Siswa</th>
-                                    <th class="px-6 py-5 font-extrabold tracking-wider">Identitas</th>
-                                    <th class="px-6 py-5 font-extrabold tracking-wider">L/P</th>
-                                    <th class="px-6 py-5 font-extrabold tracking-wider">Kelas</th>
-                                    <th class="px-6 py-5 font-extrabold tracking-wider text-right">Aksi</th>
+                                    <th scope="col" class="px-6 py-4 font-extrabold tracking-wider">Siswa</th>
+                                    <th scope="col" class="px-6 py-4 font-extrabold tracking-wider">Identitas</th>
+                                    <th scope="col" class="px-6 py-4 font-extrabold tracking-wider">L/P</th>
+                                    <th scope="col" class="px-6 py-4 font-extrabold tracking-wider">Kelas</th>
+                                    <th scope="col" class="px-6 py-4 font-extrabold tracking-wider text-right">Aksi</th>
                                 </tr>
                             </thead>
-                            <tbody class="divide-y divide-gray-50">
+                            <tbody class="divide-y divide-slate-100 transition-opacity" :class="isLoading ? 'opacity-60 pointer-events-none' : ''">
                                 <!-- Empty State -->
                                 <tr v-if="students.data.length === 0">
-                                    <td colspan="5" class="px-6 py-12 text-center text-gray-500">
-                                        <div class="flex flex-col items-center justify-center p-8">
-                                             <div class="bg-indigo-50 p-6 rounded-full mb-4">
-                                                <UserIcon class="w-12 h-12 text-indigo-400" />
+                                    <td colspan="5" class="px-6 py-12 text-center text-slate-500">
+                                        <div class="flex flex-col items-center justify-center p-6">
+                                             <div class="bg-teal-50 p-5 rounded-full mb-4">
+                                                <UserIcon class="w-10 h-10 text-teal-500" />
                                              </div>
-                                            <p class="font-bold text-lg text-gray-800 mb-1">Belum ada data siswa</p>
-                                            <p class="text-sm text-gray-500 max-w-xs">Data siswa masih kosong. Silakan tambahkan siswa baru atau import dari file CSV.</p>
+                                            <p class="font-bold text-base text-slate-800 mb-1">
+                                                {{ hasActiveFilters ? 'Data siswa tidak ditemukan' : 'Belum ada data siswa' }}
+                                            </p>
+                                            <p class="text-sm text-slate-500 max-w-sm">
+                                                {{ hasActiveFilters
+                                                    ? 'Tidak ada siswa yang sesuai dengan kata kunci atau filter yang dipilih.'
+                                                    : (canManage ? 'Data siswa masih kosong. Silakan tambahkan siswa baru atau import dari Excel/CSV.' : 'Data siswa pada unit ini belum tersedia.') }}
+                                            </p>
+                                            <button
+                                                v-if="hasActiveFilters"
+                                                type="button"
+                                                @click="resetFilter"
+                                                class="mt-4 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer"
+                                            >
+                                                Reset Semua Filter
+                                            </button>
                                         </div>
                                     </td>
                                 </tr>
 
-                                <tr v-for="student in students.data" :key="student.id" class="group hover:bg-teal-50/30 transition-colors">
+                                <tr v-for="student in students.data" :key="student.id" class="group hover:bg-teal-50/35 transition-colors">
                                     <td class="px-6 py-4">
-                                        <div class="flex items-center gap-4">
-                                            <div class="w-12 h-12 rounded-full bg-gray-100 flex-shrink-0 overflow-hidden border-2 border-white shadow-sm group-hover:border-namira-teal/50 transition-colors">
-                                                <img v-if="student.photo" :src="`/storage/${student.photo}`" class="w-full h-full object-cover">
-                                                <div v-else class="w-full h-full flex items-center justify-center text-xs font-bold text-gray-400">
-                                                    {{ student.full_name?.substring(0,2).toUpperCase() }}
-                                                </div>
+                                        <div class="flex items-center gap-3.5">
+                                            <div
+                                                class="w-11 h-11 rounded-full flex-shrink-0 overflow-hidden border-2 border-white shadow-xs flex items-center justify-center text-xs font-extrabold"
+                                                :class="student.gender === 'P' ? 'bg-pink-100 text-pink-700' : 'bg-sky-100 text-sky-700'"
+                                            >
+                                                <img v-if="student.photo" :src="`/storage/${student.photo}`" :alt="student.full_name" class="w-full h-full object-cover">
+                                                <span v-else>{{ student.full_name?.substring(0,2).toUpperCase() }}</span>
                                             </div>
-                                            <div>
-                                                <div class="font-bold text-gray-800 text-base group-hover:text-namira-teal transition-colors">{{ student.full_name }}</div>
-                                                <div class="text-xs text-gray-500 flex items-center gap-1">
-                                                    <EnvelopeIcon class="w-3 h-3 opacity-70" />
-                                                    {{ student.user?.email || 'Belum ada email' }}
+                                            <div class="min-w-0">
+                                                <Link
+                                                    :href="route('yayasan.students.show', student.id)"
+                                                    class="font-bold text-slate-800 text-[15px] hover:text-namira-teal transition-colors block truncate"
+                                                >
+                                                    {{ student.full_name }}
+                                                </Link>
+                                                <div class="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
+                                                    <EnvelopeIcon class="w-3.5 h-3.5 opacity-70 shrink-0" />
+                                                    <span class="truncate">{{ student.user?.email || 'Belum ada email' }}</span>
                                                 </div>
                                             </div>
                                         </div>
                                     </td>
                                     <td class="px-6 py-4">
-                                        <div class="flex flex-col gap-1">
-                                            <div class="text-[10px] font-mono font-bold text-gray-500 uppercase">NIS: <span class="text-gray-700">{{ student.nis || '-' }}</span></div>
-                                            <div class="text-[10px] font-mono font-bold text-gray-500 uppercase">NISN: <span class="text-gray-700">{{ student.nisn || '-' }}</span></div>
+                                        <div class="flex flex-col gap-0.5">
+                                            <div class="text-xs font-mono text-slate-500">NIS: <span class="font-bold text-slate-800">{{ student.nis || '-' }}</span></div>
+                                            <div class="text-xs font-mono text-slate-500">NISN: <span class="font-bold text-slate-800">{{ student.nisn || '-' }}</span></div>
+                                            <div v-if="canViewFinance && student.va_number" class="text-[11px] font-mono text-teal-700">VA: <span class="font-bold">{{ student.va_number }}</span></div>
                                         </div>
                                     </td>
                                     <td class="px-6 py-4">
-                                        <span class="px-3 py-1 text-[10px] font-extrabold uppercase rounded-full border shadow-sm" 
-                                              :class="student.gender === 'L' ? 'bg-blue-50 text-blue-600 border-blue-100' : 'bg-pink-50 text-pink-600 border-pink-100'">
+                                        <span class="px-3 py-1 text-[11px] font-extrabold uppercase rounded-full border" 
+                                              :class="student.gender === 'L' ? 'bg-sky-50 text-sky-700 border-sky-200/80' : 'bg-pink-50 text-pink-700 border-pink-200/80'">
                                             {{ student.gender === 'L' ? 'Laki-laki' : 'Perempuan' }}
                                         </span>
                                     </td>
                                     <td class="px-6 py-4">
                                         <div v-if="student.classroom" class="flex flex-col">
-                                             <span class="font-bold text-gray-700 text-xs bg-gray-100 px-2 py-1 rounded-lg w-fit border border-gray-200">{{ student.classroom.name }}</span>
-                                             <span class="text-[11px] text-teal-700 font-semibold mt-1">
+                                             <span class="font-bold text-slate-700 text-xs bg-slate-100 px-2.5 py-1 rounded-lg w-fit border border-slate-200/80">{{ student.classroom.name }}</span>
+                                             <span class="text-xs text-teal-700 font-semibold mt-1">
                                                  Wali: {{ student.classroom?.homeroom_teacher?.full_name || student.classroom?.homeroomTeacher?.full_name || '-' }}
                                              </span>
                                         </div>
-                                        <span v-else class="text-xs text-gray-400 italic">Belum Masuk Kelas</span>
+                                        <span v-else class="text-xs text-slate-400 italic">Belum Masuk Kelas</span>
                                     </td>
                                     <td class="px-6 py-4 text-right">
-                                        <div class="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-all transform translate-x-2 group-hover:translate-x-0">
-                                            <Link :href="route('yayasan.students.show', student.id)" class="p-2 rounded-xl text-gray-400 hover:text-namira-teal hover:bg-teal-50 transition-colors border border-transparent hover:border-teal-100" title="Lihat Detail">
+                                        <div class="flex justify-end items-center gap-1.5">
+                                            <Link
+                                                :href="route('yayasan.students.show', student.id)"
+                                                class="p-2 rounded-xl text-slate-600 bg-slate-50 hover:text-namira-teal hover:bg-teal-50 transition-colors border border-slate-200/80 hover:border-teal-200"
+                                                title="Lihat Detail Profil"
+                                                :aria-label="`Lihat detail ${student.full_name}`"
+                                            >
                                                 <EyeIcon class="w-4 h-4" />
                                             </Link>
                                             <template v-if="canManage">
-                                                <button @click="openEditModal(student)" class="p-2 rounded-xl text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition-colors border border-transparent hover:border-amber-100" title="Edit Data">
+                                                <button
+                                                    type="button"
+                                                    @click="openEditModal(student)"
+                                                    class="p-2 rounded-xl text-slate-600 bg-slate-50 hover:text-amber-700 hover:bg-amber-50 transition-colors border border-slate-200/80 hover:border-amber-200 cursor-pointer"
+                                                    title="Edit Data Siswa"
+                                                    :aria-label="`Edit ${student.full_name}`"
+                                                >
                                                     <PencilSquareIcon class="w-4 h-4" />
                                                 </button>
-                                                <button @click="confirmDelete(student)" class="p-2 rounded-xl text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors border border-transparent hover:border-red-100" title="Hapus Siswa">
+                                                <button
+                                                    type="button"
+                                                    @click="confirmDelete(student)"
+                                                    class="p-2 rounded-xl text-slate-600 bg-slate-50 hover:text-rose-700 hover:bg-rose-50 transition-colors border border-slate-200/80 hover:border-rose-200 cursor-pointer"
+                                                    title="Hapus Siswa"
+                                                    :aria-label="`Hapus ${student.full_name}`"
+                                                >
                                                     <TrashIcon class="w-4 h-4" />
                                                 </button>
                                             </template>
@@ -980,35 +1181,45 @@ const submitExcelImport = () => {
                         </table>
                     </div>
                     <!-- Pagination -->
-                    <Pagination :links="students.links" class="p-6 border-t border-gray-100 bg-white/50" />
+                    <div class="px-6 py-4 border-t border-slate-100 bg-slate-50/50 flex flex-col sm:flex-row items-center justify-between gap-3">
+                        <p class="text-xs text-slate-500 font-medium">
+                            Menampilkan <strong class="text-slate-800">{{ students.from || 0 }}–{{ students.to || 0 }}</strong> dari <strong class="text-slate-800">{{ students.total || 0 }}</strong> siswa
+                        </p>
+                        <Pagination :links="students.links" />
+                    </div>
                 </div>
             </div>
         </div>
 
         <!-- Create/Edit Modal (Premium) -->
         <Teleport to="body">
-            <div v-if="showModal" class="fixed inset-0 z-[100] overflow-y-auto">
+            <div v-if="showModal" class="fixed inset-0 z-[100] overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="student-modal-title">
                 <div class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm transition-opacity" @click="closeModal"></div>
                 <div class="flex min-h-full items-center justify-center p-4">
-                    <div class="relative bg-white rounded-3xl shadow-2xl max-w-2xl w-full p-8 border border-gray-100 overflow-hidden transform transition-all scale-100">
+                    <div class="relative bg-white rounded-3xl shadow-2xl max-w-2xl w-full p-6 sm:p-8 border border-gray-100 overflow-hidden transform transition-all scale-100">
                          <!-- Decorative Shape -->
                         <div class="absolute top-0 right-0 w-40 h-40 bg-gradient-to-br from-namira-teal/10 to-blue-50 rounded-bl-full -mr-10 -mt-10 pointer-events-none"></div>
 
-                        <h3 class="text-2xl font-bold text-gray-900 mb-8 pb-4 border-b border-gray-100 relative z-10 flex items-center gap-3">
-                            <div class="w-10 h-10 rounded-xl bg-namira-teal/10 flex items-center justify-center text-namira-teal">
-                                <PencilSquareIcon v-if="isEditing" class="w-6 h-6" />
-                                <PlusIcon v-else class="w-6 h-6" />
-                            </div>
-                            {{ isEditing ? 'Edit Data Siswa' : 'Registrasi Siswa Baru' }}
-                        </h3>
+                        <div class="flex items-center justify-between mb-6 pb-4 border-b border-gray-100 relative z-10">
+                            <h3 id="student-modal-title" class="text-xl sm:text-2xl font-bold text-gray-900 flex items-center gap-3">
+                                <div class="w-10 h-10 rounded-xl bg-namira-teal/10 flex items-center justify-center text-namira-teal">
+                                    <PencilSquareIcon v-if="isEditing" class="w-6 h-6" />
+                                    <PlusIcon v-else class="w-6 h-6" />
+                                </div>
+                                {{ isEditing ? 'Edit Data Siswa' : 'Registrasi Siswa Baru' }}
+                            </h3>
+                            <button type="button" @click="closeModal" class="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer" aria-label="Tutup modal">
+                                <XMarkIcon class="w-5 h-5" />
+                            </button>
+                        </div>
 
-                        <form @submit.prevent="submit" class="grid grid-cols-1 md:grid-cols-2 gap-6 relative z-10">
+                        <form @submit.prevent="submit" class="grid grid-cols-1 md:grid-cols-2 gap-5 relative z-10">
                             <!-- Photo Upload -->
-                           <div class="md:col-span-2 flex justify-center mb-4">
+                           <div class="md:col-span-2 flex justify-center mb-2">
                                 <div class="relative group cursor-pointer text-center">
-                                    <div class="w-32 h-32 mx-auto rounded-full bg-gray-50 border-4 border-white shadow-lg flex items-center justify-center overflow-hidden hover:border-namira-teal transition-all group-hover:shadow-xl relative">
+                                    <div class="w-28 h-28 mx-auto rounded-full bg-gray-50 border-4 border-white shadow-lg flex items-center justify-center overflow-hidden hover:border-namira-teal transition-all group-hover:shadow-xl relative">
                                         <template v-if="photoPreview">
-                                            <img :src="photoPreview" class="w-full h-full object-cover">
+                                            <img :src="photoPreview" alt="Preview foto siswa" class="w-full h-full object-cover">
                                             <div v-if="isCompressing" class="absolute inset-0 bg-black/60 flex flex-col items-center justify-center text-white">
                                                 <ArrowPathIcon class="w-6 h-6 animate-spin mb-1 text-teal-400" />
                                                 <span class="text-[9px] font-bold">Kompresi...</span>
@@ -1019,27 +1230,27 @@ const submitExcelImport = () => {
                                             <span class="text-[10px] font-bold">Kompresi...</span>
                                         </div>
                                         <div v-else class="flex flex-col items-center justify-center text-gray-400 group-hover:text-namira-teal transition-colors">
-                                            <CameraIcon class="w-10 h-10 mb-1" />
+                                            <CameraIcon class="w-9 h-9 mb-1" />
                                             <span class="text-[10px] font-bold uppercase tracking-wide">Upload Foto</span>
                                         </div>
                                     </div>
                                     <div class="absolute inset-0 bg-black/40 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                                         <span class="text-white text-xs font-bold">{{ isCompressing ? 'Mengompres...' : 'Ubah Foto' }}</span>
                                     </div>
-                                    <input type="file" @change="handlePhotoUpload" :disabled="isCompressing" class="absolute inset-0 opacity-0 cursor-pointer w-32 mx-auto h-32" accept="image/*">
+                                    <input type="file" @change="handlePhotoUpload" :disabled="isCompressing" class="absolute inset-0 opacity-0 cursor-pointer w-28 mx-auto h-28" accept="image/*">
                                     <div class="text-xs text-red-500 mt-2 font-bold" v-if="form.errors.photo">{{ form.errors.photo }}</div>
                                 </div>
                            </div>
 
                             <div class="md:col-span-2">
                                 <InputLabel for="full_name" value="Nama Lengkap *" class="text-sm font-bold text-gray-700" />
-                                <TextInput id="full_name" v-model="form.full_name" class="w-full mt-1.5 h-12 px-4 text-base border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50" required placeholder="Nama sesuai ijazah" />
+                                <TextInput id="full_name" v-model="form.full_name" class="w-full mt-1.5 h-11 px-4 text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50 text-gray-900" required placeholder="Nama sesuai ijazah" />
                                 <InputError :message="form.errors.full_name" class="mt-1" />
                             </div>
 
                             <div>
                                 <InputLabel for="gender" value="Jenis Kelamin *" class="text-sm font-bold text-gray-700" />
-                                <select id="gender" v-model="form.gender" class="w-full mt-1.5 h-12 px-4 text-base border-gray-200 rounded-xl focus:ring-namira-teal focus:border-namira-teal text-gray-700 bg-gray-50/50">
+                                <select id="gender" v-model="form.gender" class="w-full mt-1.5 h-11 px-4 text-sm border-gray-200 rounded-xl focus:ring-namira-teal focus:border-namira-teal text-gray-800 bg-gray-50/50">
                                     <option value="L">Laki-laki</option>
                                     <option value="P">Perempuan</option>
                                 </select>
@@ -1048,7 +1259,7 @@ const submitExcelImport = () => {
 
                             <div>
                                 <InputLabel for="classroom" value="Kelas (Tahun Ini)" class="text-sm font-bold text-gray-700" />
-                                <select id="classroom" v-model="form.classroom_id" class="w-full mt-1.5 h-12 px-4 text-base border-gray-200 rounded-xl focus:ring-namira-teal focus:border-namira-teal text-gray-700 bg-gray-50/50">
+                                <select id="classroom" v-model="form.classroom_id" class="w-full mt-1.5 h-11 px-4 text-sm border-gray-200 rounded-xl focus:ring-namira-teal focus:border-namira-teal text-gray-800 bg-gray-50/50">
                                     <option value="">-- Belum Masuk Kelas --</option>
                                     <option v-for="cls in classrooms" :key="cls.id" :value="cls.id">
                                         {{ cls.name }} (Lvl {{ cls.level }})
@@ -1057,46 +1268,89 @@ const submitExcelImport = () => {
                                 <InputError :message="form.errors.classroom_id" class="mt-1" />
                             </div>
 
-                             <div>
+                            <div>
                                 <InputLabel for="nis" value="NIS" class="text-sm font-bold text-gray-700" />
-                                <TextInput id="nis" v-model="form.nis" class="w-full mt-1.5 h-12 px-4 text-base border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50" placeholder="Nomor Induk Sekolah" />
+                                <TextInput id="nis" v-model="form.nis" class="w-full mt-1.5 h-11 px-4 text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50 text-gray-900" placeholder="Nomor Induk Sekolah" />
                                 <InputError :message="form.errors.nis" class="mt-1" />
                             </div>
 
-                             <div>
+                            <div>
                                 <InputLabel for="nisn" value="NISN" class="text-sm font-bold text-gray-700" />
-                                <TextInput id="nisn" v-model="form.nisn" class="w-full mt-1.5 h-12 px-4 text-base border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50" placeholder="Nomor Induk Nasional" />
+                                <TextInput id="nisn" v-model="form.nisn" class="w-full mt-1.5 h-11 px-4 text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50 text-gray-900" placeholder="Nomor Induk Nasional" />
                                 <InputError :message="form.errors.nisn" class="mt-1" />
                             </div>
 
-                             <div class="md:col-span-2">
+                            <div>
+                                <InputLabel for="pob" value="Tempat Lahir" class="text-sm font-bold text-gray-700" />
+                                <TextInput id="pob" v-model="form.pob" class="w-full mt-1.5 h-11 px-4 text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50 text-gray-900" placeholder="Contoh: Probolinggo" />
+                                <InputError :message="form.errors.pob" class="mt-1" />
+                            </div>
+
+                            <div>
+                                <InputLabel for="dob" value="Tanggal Lahir" class="text-sm font-bold text-gray-700" />
+                                <input id="dob" type="date" v-model="form.dob" class="w-full mt-1.5 h-11 px-4 text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50 text-gray-900" />
+                                <InputError :message="form.errors.dob" class="mt-1" />
+                            </div>
+
+                            <!-- Data Orang Tua & Wali -->
+                            <div class="md:col-span-2 pt-2 border-t border-gray-100">
+                                <p class="text-xs font-extrabold uppercase tracking-wider text-teal-700">Data Orang Tua &amp; Wali</p>
+                            </div>
+
+                            <div>
+                                <InputLabel for="parent_name" value="Nama Orang Tua" class="text-sm font-bold text-gray-700" />
+                                <TextInput id="parent_name" v-model="form.parent_name" class="w-full mt-1.5 h-11 px-4 text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50 text-gray-900" placeholder="Nama Ayah / Ibu" />
+                                <InputError :message="form.errors.parent_name" class="mt-1" />
+                            </div>
+
+                            <div>
+                                <InputLabel for="parent_phone" value="No. HP / WhatsApp Orang Tua" class="text-sm font-bold text-gray-700" />
+                                <TextInput id="parent_phone" v-model="form.parent_phone" type="tel" class="w-full mt-1.5 h-11 px-4 text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50 text-gray-900" placeholder="Contoh: 081234567890" />
+                                <InputError :message="form.errors.parent_phone" class="mt-1" />
+                            </div>
+
+                            <div>
+                                <InputLabel for="guardian_name" value="Nama Wali (Opsional)" class="text-sm font-bold text-gray-700" />
+                                <TextInput id="guardian_name" v-model="form.guardian_name" class="w-full mt-1.5 h-11 px-4 text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50 text-gray-900" placeholder="Jika tinggal bersama wali" />
+                                <InputError :message="form.errors.guardian_name" class="mt-1" />
+                            </div>
+
+                            <div>
+                                <InputLabel for="guardian_phone" value="No. HP Wali (Opsional)" class="text-sm font-bold text-gray-700" />
+                                <TextInput id="guardian_phone" v-model="form.guardian_phone" type="tel" class="w-full mt-1.5 h-11 px-4 text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50 text-gray-900" placeholder="Contoh: 081234567890" />
+                                <InputError :message="form.errors.guardian_phone" class="mt-1" />
+                            </div>
+
+                            <div v-if="canEditVa" class="md:col-span-2">
                                 <InputLabel for="va_number" value="Nomor Virtual Account (VA)" class="text-sm font-bold text-gray-700" />
-                                <TextInput id="va_number" v-model="form.va_number" class="w-full mt-1.5 h-12 px-4 text-base border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50 font-mono font-bold tracking-wider text-gray-700" placeholder="Contoh: 98812345678" />
-                                <p class="text-xs text-gray-400 mt-1.5">Nomor VA dari Bank Jatim (Fixed/Statis) untuk integrasi pembayaran otomatis.</p>
+                                <TextInput id="va_number" v-model="form.va_number" class="w-full mt-1.5 h-11 px-4 text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50/50 font-mono font-bold tracking-wider text-gray-800" placeholder="Contoh: 98812345678" />
+                                <p class="text-xs text-gray-400 mt-1">Nomor VA dari Bank Jatim (hanya angka) untuk integrasi pembayaran otomatis.</p>
                                 <InputError :message="form.errors.va_number" class="mt-1" />
                             </div>
 
                             <div class="md:col-span-2">
                                 <InputLabel for="address" value="Alamat Lengkap" class="text-sm font-bold text-gray-700" />
-                                <textarea id="address" v-model="form.address" rows="2" class="w-full mt-1.5 px-4 py-3 text-base border-gray-200 rounded-xl focus:ring-namira-teal focus:border-namira-teal text-gray-700 bg-gray-50/50" placeholder="Alamat domisili saat ini"></textarea>
+                                <textarea id="address" v-model="form.address" rows="2" class="w-full mt-1.5 px-4 py-2.5 text-sm border-gray-200 rounded-xl focus:ring-namira-teal focus:border-namira-teal text-gray-800 bg-gray-50/50" placeholder="Alamat domisili saat ini"></textarea>
                                 <InputError :message="form.errors.address" class="mt-1" />
                             </div>
 
-                            <div class="md:col-span-2 border-t border-gray-100 pt-5">
+                            <div class="md:col-span-2 border-t border-gray-100 pt-4">
                                 <InputLabel for="email" value="Email (Akun Login) *" class="text-sm font-bold text-gray-700" />
-                                <TextInput id="email" v-model="form.email" type="email" class="w-full mt-1.5 h-12 px-4 text-base border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50" :disabled="isEditing" required placeholder="email@siswa.com" />
+                                <TextInput id="email" v-model="form.email" type="email" class="w-full mt-1.5 h-11 px-4 text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal rounded-xl bg-gray-50 text-gray-900" :disabled="isEditing" required placeholder="email@namira.school" />
                                 <p class="text-xs text-gray-400 mt-2 flex items-center gap-1" v-if="!isEditing">
-                                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4">
+                                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4 shrink-0">
                                       <path fill-rule="evenodd" d="M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-7-4a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM9 9a.75.75 0 0 0 0 1.5h.253a.25.25 0 0 1-.244.304l-.459 2.066A1.75 1.75 0 0 0 10.747 15H11a.75.75 0 0 0 0-1.5h-.253a.25.25 0 0 1-.244-.304l.459-2.066A1.75 1.75 0 0 0 9.253 9H9Z" clip-rule="evenodd" />
                                     </svg>
-                                    Password default akan menggunakan NIS atau 'siswa123'
+                                    Password default akan menggunakan NIS atau 'siswa123' (otomatis dikirim via WA jika No. HP Orang Tua diisi).
                                 </p>
                                 <InputError :message="form.errors.email" class="mt-1" />
                             </div>
 
-                            <div class="md:col-span-2 flex justify-end gap-3 pt-6 border-t border-gray-50">
-                                <button type="button" @click="closeModal" class="px-6 py-2.5 text-gray-500 font-bold hover:bg-gray-50 rounded-xl transition-colors">Batal</button>
-                                <PrimaryButton :disabled="form.processing || isCompressing" class="rounded-xl px-8 shadow-lg shadow-namira-teal/20">{{ isEditing ? 'Simpan Perubahan' : 'Registrasi Siswa' }}</PrimaryButton>
+                            <div class="md:col-span-2 flex justify-end gap-3 pt-4 border-t border-gray-100">
+                                <button type="button" @click="closeModal" class="px-5 py-2.5 text-gray-600 font-bold hover:bg-gray-100 rounded-xl transition-colors cursor-pointer">Batal</button>
+                                <PrimaryButton :disabled="form.processing || isCompressing" class="rounded-xl px-7 shadow-lg shadow-namira-teal/20">
+                                    {{ form.processing ? 'Menyimpan...' : (isEditing ? 'Simpan Perubahan' : 'Registrasi Siswa') }}
+                                </PrimaryButton>
                             </div>
                         </form>
                     </div>
@@ -1106,12 +1360,17 @@ const submitExcelImport = () => {
 
         <!-- Import Modal -->
         <Teleport to="body">
-            <div v-if="showImportModal" class="fixed inset-0 z-[100] overflow-y-auto">
+            <div v-if="showImportModal" class="fixed inset-0 z-[100] overflow-y-auto" role="dialog" aria-modal="true">
                 <div class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm transition-opacity" @click="showImportModal = false"></div>
                 <div class="flex min-h-full items-center justify-center p-4">
                     <div class="relative bg-white rounded-3xl shadow-2xl max-w-lg w-full p-8 border border-gray-100 transform transition-all scale-100">
-                        <h3 class="text-xl font-bold text-gray-900 mb-2">Import Data Siswa (CSV)</h3>
-                        <p class="text-sm text-gray-500 mb-6">Upload file CSV dengan format: <br><code class="bg-gray-100 px-1 rounded">Nama, Email, NIS, Gender (L/P)</code></p>
+                        <div class="flex items-start justify-between gap-2 mb-2">
+                            <h3 class="text-xl font-bold text-gray-900">Import Data Siswa (CSV)</h3>
+                            <button type="button" @click="showImportModal = false" class="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer" aria-label="Tutup modal">
+                                <XMarkIcon class="w-5 h-5" />
+                            </button>
+                        </div>
+                        <p class="text-sm text-gray-500 mb-6">Upload file CSV (pemisah koma atau titik koma) dengan header: <br><code class="bg-gray-100 px-1.5 py-0.5 rounded text-gray-800">Nama, Email, NIS, NISN, Gender</code></p>
                         
                         <form @submit.prevent="submitImport">
                             <div class="mb-6">
@@ -1130,8 +1389,8 @@ const submitExcelImport = () => {
                             </div>
 
                             <div class="flex justify-end gap-3">
-                                <button type="button" @click="showImportModal = false" class="px-5 py-2.5 text-gray-500 font-bold hover:bg-gray-50 rounded-xl transition-colors">Batal</button>
-                                <PrimaryButton :disabled="importForm.processing" class="rounded-xl px-6 shadow-lg shadow-namira-teal/20">
+                                <button type="button" @click="showImportModal = false" class="px-5 py-2.5 text-gray-500 font-bold hover:bg-gray-50 rounded-xl transition-colors cursor-pointer">Batal</button>
+                                <PrimaryButton :disabled="importForm.processing || !importForm.file" class="rounded-xl px-6 shadow-lg shadow-namira-teal/20">
                                     <span v-if="importForm.processing">Mengupload...</span>
                                     <span v-else>Import Data</span>
                                 </PrimaryButton>
@@ -1144,18 +1403,20 @@ const submitExcelImport = () => {
 
         <!-- Delete Modal (Premium) -->
         <Teleport to="body">
-            <div v-if="showDeleteConfirm" class="fixed inset-0 z-[100] overflow-y-auto">
+            <div v-if="showDeleteConfirm" class="fixed inset-0 z-[100] overflow-y-auto" role="dialog" aria-modal="true">
                 <div class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm transition-opacity" @click="showDeleteConfirm = false"></div>
                 <div class="flex min-h-full items-center justify-center p-4">
                     <div class="relative bg-white rounded-3xl shadow-2xl max-w-sm w-full p-8 text-center border border-gray-100 transform transition-all scale-100">
-                         <div class="mx-auto flex h-20 w-20 flex-shrink-0 items-center justify-center rounded-full bg-red-50 mb-6 animate-pulse">
+                         <div class="mx-auto flex h-20 w-20 flex-shrink-0 items-center justify-center rounded-full bg-red-50 mb-6">
                              <ExclamationTriangleIcon class="h-10 w-10 text-red-600" />
                         </div>
                         <h3 class="text-xl font-bold text-gray-900 mb-3">Hapus Data Siswa?</h3>
-                        <p class="text-gray-500 mb-8 leading-relaxed">Siswa <span class="font-bold text-gray-800">"{{ itemToDelete?.full_name }}"</span> akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.</p>
+                        <p class="text-gray-500 mb-8 leading-relaxed">Siswa <span class="font-bold text-gray-800">"{{ itemToDelete?.full_name }}"</span> akan dihapus. Siswa yang sudah memiliki riwayat pembayaran keuangan akan otomatis dilindungi.</p>
                         <div class="flex justify-center gap-4">
-                            <button @click="showDeleteConfirm = false" class="px-6 py-2.5 bg-white border border-gray-200 rounded-xl font-bold text-gray-600 hover:bg-gray-50 transition-colors">Batal</button>
-                            <button @click="deleteItem" class="px-6 py-2.5 bg-red-600 text-white rounded-xl font-bold hover:bg-red-700 shadow-lg shadow-red-500/30 transition-all hover:scale-105">Hapus Permanen</button>
+                            <button type="button" @click="showDeleteConfirm = false" :disabled="deleteForm.processing" class="px-6 py-2.5 bg-white border border-gray-200 rounded-xl font-bold text-gray-600 hover:bg-gray-50 transition-colors cursor-pointer disabled:opacity-50">Batal</button>
+                            <button type="button" @click="deleteItem" :disabled="deleteForm.processing" class="px-6 py-2.5 bg-red-600 text-white rounded-xl font-bold hover:bg-red-700 shadow-lg shadow-red-500/30 transition-all cursor-pointer disabled:opacity-50">
+                                {{ deleteForm.processing ? 'Menghapus...' : 'Hapus Permanen' }}
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -1164,15 +1425,20 @@ const submitExcelImport = () => {
 
         <!-- Import VA Modal -->
         <Teleport to="body">
-            <div v-if="showVaImportModal" class="fixed inset-0 z-[100] overflow-y-auto">
+            <div v-if="showVaImportModal" class="fixed inset-0 z-[100] overflow-y-auto" role="dialog" aria-modal="true">
                 <div class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm transition-opacity" @click="showVaImportModal = false"></div>
                 <div class="flex min-h-full items-center justify-center p-4">
                     <div class="relative bg-white rounded-3xl shadow-2xl max-w-lg w-full p-8 border border-gray-100 transform transition-all scale-100">
-                        <div class="flex items-center gap-3 mb-2">
-                             <div class="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center text-blue-600">
-                                <ArrowPathRoundedSquareIcon class="w-6 h-6" />
+                        <div class="flex items-center justify-between gap-3 mb-2">
+                             <div class="flex items-center gap-3">
+                                 <div class="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center text-blue-600">
+                                    <ArrowPathRoundedSquareIcon class="w-6 h-6" />
+                                 </div>
+                                 <h3 class="text-xl font-bold text-gray-900">Update Massal No. VA</h3>
                              </div>
-                             <h3 class="text-xl font-bold text-gray-900">Update Massal No. VA</h3>
+                             <button type="button" @click="showVaImportModal = false" class="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer" aria-label="Tutup modal">
+                                 <XMarkIcon class="w-5 h-5" />
+                             </button>
                         </div>
                         <p class="text-sm text-gray-500 mb-6 pl-12 line-clamp-2">Upload file CSV berisi pasangan NIS dan Nomor VA untuk update data siswa secara massal.</p>
                         
@@ -1200,8 +1466,8 @@ const submitExcelImport = () => {
                             </div>
 
                             <div class="flex justify-end gap-3">
-                                <button type="button" @click="showVaImportModal = false" class="px-5 py-2.5 text-gray-500 font-bold hover:bg-gray-50 rounded-xl transition-colors">Batal</button>
-                                <PrimaryButton :disabled="vaImportForm.processing" class="rounded-xl px-6 bg-blue-600 hover:bg-blue-700 shadow-lg shadow-blue-500/20">
+                                <button type="button" @click="showVaImportModal = false" class="px-5 py-2.5 text-gray-500 font-bold hover:bg-gray-50 rounded-xl transition-colors cursor-pointer">Batal</button>
+                                <PrimaryButton :disabled="vaImportForm.processing || !vaImportForm.file" class="rounded-xl px-6 bg-blue-600 hover:bg-blue-700 shadow-lg shadow-blue-500/20">
                                     <span v-if="vaImportForm.processing">Mengupdate...</span>
                                     <span v-else>Update VA</span>
                                 </PrimaryButton>
@@ -1214,15 +1480,20 @@ const submitExcelImport = () => {
 
         <!-- Excel Import Modal -->
         <Teleport to="body">
-            <div v-if="showExcelImportModal" class="fixed inset-0 z-[100] overflow-y-auto">
+            <div v-if="showExcelImportModal" class="fixed inset-0 z-[100] overflow-y-auto" role="dialog" aria-modal="true">
                 <div class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm transition-opacity" @click="showExcelImportModal = false"></div>
                 <div class="flex min-h-full items-center justify-center p-4">
                     <div class="relative bg-white rounded-3xl shadow-2xl max-w-lg w-full p-8 border border-gray-100 transform transition-all scale-100">
-                        <div class="flex items-center gap-3 mb-2">
-                             <div class="w-10 h-10 rounded-full bg-emerald-50 flex items-center justify-center text-emerald-600">
-                                <ArrowUpTrayIcon class="w-6 h-6" />
+                        <div class="flex items-center justify-between gap-3 mb-2">
+                             <div class="flex items-center gap-3">
+                                 <div class="w-10 h-10 rounded-full bg-emerald-50 flex items-center justify-center text-emerald-600">
+                                    <ArrowUpTrayIcon class="w-6 h-6" />
+                                 </div>
+                                 <h3 class="text-xl font-bold text-gray-900">Import dari Excel</h3>
                              </div>
-                             <h3 class="text-xl font-bold text-gray-900">Import dari Excel</h3>
+                             <button type="button" @click="showExcelImportModal = false" class="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer" aria-label="Tutup modal">
+                                 <XMarkIcon class="w-5 h-5" />
+                             </button>
                         </div>
                         <p class="text-sm text-gray-500 mb-6 pl-12">Upload file Excel (.xlsx) - siswa akan otomatis masuk ke tahun ajaran aktif.</p>
                         
@@ -1233,12 +1504,13 @@ const submitExcelImport = () => {
                         <form @submit.prevent="submitExcelImport">
                             <div class="mb-4">
                                 <InputLabel value="Pilih Kelas (Opsional)" class="mb-2" />
-                                <select v-model="excelImportForm.classroom_id" class="w-full px-3 py-2 rounded-xl text-sm border-gray-200 focus:border-namira-teal focus:ring-namira-teal">
+                                <select v-model="excelImportForm.classroom_id" class="w-full px-3 py-2 rounded-xl text-sm border-gray-200 text-gray-800 focus:border-namira-teal focus:ring-namira-teal">
                                     <option value="">-- Tanpa Kelas --</option>
                                     <option v-for="cls in classrooms" :key="cls.id" :value="cls.id">
                                         {{ cls.name }}
                                     </option>
                                 </select>
+                                <InputError :message="excelImportForm.errors.classroom_id" class="mt-1" />
                             </div>
 
                             <div class="mb-6">
@@ -1257,7 +1529,7 @@ const submitExcelImport = () => {
                             </div>
 
                             <div class="flex justify-end gap-3">
-                                <button type="button" @click="showExcelImportModal = false" class="px-5 py-2.5 text-gray-500 font-bold hover:bg-gray-50 rounded-xl transition-colors">Batal</button>
+                                <button type="button" @click="showExcelImportModal = false" class="px-5 py-2.5 text-gray-500 font-bold hover:bg-gray-50 rounded-xl transition-colors cursor-pointer">Batal</button>
                                 <PrimaryButton :disabled="excelImportForm.processing || !excelImportForm.file" class="rounded-xl px-6 shadow-lg shadow-namira-teal/20">
                                     <span v-if="excelImportForm.processing">Mengimport...</span>
                                     <span v-else>Import Siswa</span>
