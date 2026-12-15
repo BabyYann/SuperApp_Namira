@@ -310,7 +310,7 @@ const categoryBadgeClass = (cat) => {
                                 <img v-if="log.photo" :src="`/storage/${log.photo}`" class="w-32 h-32 object-cover rounded-xl mt-3 border border-slate-200" />
                             </div>
 
-                            <button @click="deleteLog(log.id)" class="text-slate-300 hover:text-rose-500 p-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button type="button" @click="deleteLog(log.id)" class="text-slate-400 hover:text-rose-600 hover:bg-rose-50 p-1.5 rounded-lg transition-colors cursor-pointer" title="Hapus catatan" aria-label="Hapus catatan aktivitas">
                                 <TrashIcon class="w-4 h-4" />
                             </button>
                         </div>

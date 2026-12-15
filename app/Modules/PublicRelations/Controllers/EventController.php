@@ -117,9 +117,9 @@ class EventController extends Controller
         $event->unit_id = $validated['unit_id'];
         $event->title = $validated['title'];
         $event->description = $validated['description'];
-        $event->location = $validated['location'];
+        $event->location = $validated['location'] ?? null;
         $event->start_date = $validated['start_date'];
-        $event->end_date = $validated['end_date'];
+        $event->end_date = $validated['end_date'] ?? null;
         $event->status = $validated['status'];
         $event->approval_status = $approvalStatus;
         $event->author_id = auth()->id();
@@ -222,9 +222,9 @@ class EventController extends Controller
         $event->unit_id = $validated['unit_id'];
         $event->title = $validated['title'];
         $event->description = $validated['description'];
-        $event->location = $validated['location'];
+        $event->location = $validated['location'] ?? null;
         $event->start_date = $validated['start_date'];
-        $event->end_date = $validated['end_date'];
+        $event->end_date = $validated['end_date'] ?? null;
         $event->status = $validated['status'];
         $event->approval_status = $approvalStatus;
 

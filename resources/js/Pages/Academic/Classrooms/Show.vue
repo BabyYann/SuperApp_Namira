@@ -219,8 +219,9 @@ const removeStudent = (student) => {
                                 </td>
                                 <td v-if="canManage" class="p-5 text-right">
                                     <button 
+                                        type="button"
                                         @click="removeStudent(student)"
-                                        class="px-3 py-1.5 text-xs font-bold text-red-500 hover:bg-red-50 rounded-lg border border-transparent hover:border-red-100 transition-all opacity-0 group-hover:opacity-100"
+                                        class="px-3 py-1.5 text-xs font-bold text-rose-600 bg-rose-50/80 hover:bg-rose-100 rounded-lg border border-rose-200/80 transition-all cursor-pointer"
                                     >
                                         Keluarkan
                                     </button>

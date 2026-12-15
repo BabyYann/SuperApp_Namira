@@ -259,13 +259,13 @@ class InventoryController extends Controller
         // Determine unitId and validate access
         if (!auth()->user()->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'staff_yayasan'])) {
             if (!$isMultiMode) {
-                if ($validated['room_id']) {
+                if (!empty($validated['room_id'])) {
                     $room = Room::findOrFail($validated['room_id']);
                     if ($unitId && $room->unit_id !== $unitId) {
                         abort(403, 'Akses Ditolak: Ruangan tidak sesuai dengan unit Anda.');
                     }
                 }
-                if ($validated['classroom_id']) {
+                if (!empty($validated['classroom_id'])) {
                     $classroom = Classroom::findOrFail($validated['classroom_id']);
                     if ($unitId && $classroom->unit_id !== $unitId) {
                         abort(403, 'Akses Ditolak: Kelas tidak sesuai dengan unit Anda.');
@@ -273,13 +273,13 @@ class InventoryController extends Controller
                 }
             } else {
                 foreach ($allocations as $al) {
-                    if ($al['room_id']) {
+                    if (!empty($al['room_id'])) {
                         $r = Room::findOrFail($al['room_id']);
                         if ($unitId && $r->unit_id !== $unitId) {
                             abort(403, 'Akses Ditolak: Ruangan tidak sesuai dengan unit Anda.');
                         }
                     }
-                    if ($al['classroom_id']) {
+                    if (!empty($al['classroom_id'])) {
                         $c = Classroom::findOrFail($al['classroom_id']);
                         if ($unitId && $c->unit_id !== $unitId) {
                             abort(403, 'Akses Ditolak: Kelas tidak sesuai dengan unit Anda.');
@@ -291,16 +291,16 @@ class InventoryController extends Controller
             if (!$unitId) {
                 if ($isMultiMode && !empty($allocations)) {
                     $first = $allocations[0];
-                    if ($first['room_id']) {
+                    if (!empty($first['room_id'])) {
                         $unitId = Room::find($first['room_id'])?->unit_id;
-                    } elseif ($first['classroom_id']) {
+                    } elseif (!empty($first['classroom_id'])) {
                         $unitId = Classroom::find($first['classroom_id'])?->unit_id;
                     }
                 } else {
-                    if ($validated['room_id']) {
+                    if (!empty($validated['room_id'])) {
                         $room = Room::findOrFail($validated['room_id']);
                         $unitId = $room->unit_id;
-                    } elseif ($validated['classroom_id']) {
+                    } elseif (!empty($validated['classroom_id'])) {
                         $classroom = Classroom::findOrFail($validated['classroom_id']);
                         $unitId = $classroom->unit_id;
                     }
@@ -491,13 +491,13 @@ class InventoryController extends Controller
         ]);
 
         if (!auth()->user()->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'staff_yayasan'])) {
-            if ($validated['room_id']) {
+            if (!empty($validated['room_id'])) {
                 $room = Room::findOrFail($validated['room_id']);
                 if ($unitId && $room->unit_id !== $unitId) {
                     abort(403, 'Akses Ditolak: Ruangan tidak sesuai dengan unit Anda.');
                 }
             }
-            if ($validated['classroom_id']) {
+            if (!empty($validated['classroom_id'])) {
                 $classroom = Classroom::findOrFail($validated['classroom_id']);
                 if ($unitId && $classroom->unit_id !== $unitId) {
                     abort(403, 'Akses Ditolak: Kelas tidak sesuai dengan unit Anda.');

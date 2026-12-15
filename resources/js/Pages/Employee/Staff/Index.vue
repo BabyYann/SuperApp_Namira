@@ -354,14 +354,14 @@ const deleteItem = () => {
                                 <td class="px-6 py-4 font-mono text-xs font-bold text-gray-600">{{ s.nip || '-' }}</td>
                                  <td class="px-6 py-4 font-mono text-xs text-gray-600">{{ s.phone || '-' }}</td>
                                 <td class="px-6 py-4 text-right">
-                                    <div class="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-all">
-                                         <Link :href="route('yayasan.staff.show', s.id)" class="p-2 bg-teal-50 text-namira-teal rounded-lg hover:bg-namira-teal hover:text-white transition-colors shadow-sm" title="Lihat Detail">
+                                    <div class="flex justify-end gap-1.5">
+                                         <Link :href="route('yayasan.staff.show', s.id)" class="p-2 bg-teal-50 text-namira-teal rounded-lg hover:bg-namira-teal hover:text-white transition-colors shadow-xs border border-teal-200/60" title="Lihat Detail" :aria-label="`Lihat detail ${s.full_name}`">
                                             <EyeIcon class="w-4 h-4" />
                                          </Link>
-                                        <button @click="openEditModal(s)" class="p-2 bg-amber-50 text-amber-600 rounded-lg hover:bg-amber-600 hover:text-white transition-colors shadow-sm" title="Edit Data">
+                                        <button type="button" @click="openEditModal(s)" class="p-2 bg-amber-50 text-amber-600 rounded-lg hover:bg-amber-600 hover:text-white transition-colors shadow-xs border border-amber-200/60 cursor-pointer" title="Edit Data" :aria-label="`Edit ${s.full_name}`">
                                             <PencilSquareIcon class="w-4 h-4" />
                                         </button>
-                                        <button @click="confirmDelete(s)" class="p-2 bg-red-50 text-red-600 rounded-lg hover:bg-red-600 hover:text-white transition-colors shadow-sm" title="Hapus Staf">
+                                        <button type="button" @click="confirmDelete(s)" class="p-2 bg-red-50 text-red-600 rounded-lg hover:bg-red-600 hover:text-white transition-colors shadow-xs border border-red-200/60 cursor-pointer" title="Hapus Staf" :aria-label="`Hapus ${s.full_name}`">
                                             <TrashIcon class="w-4 h-4" />
                                         </button>
                                     </div>

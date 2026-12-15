@@ -342,29 +342,57 @@ class StudentBillController extends Controller
 
     public function confirmPayment(Request $request, StudentBill $bill)
     {
-        if (!auth()->user()->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'admin_unit', 'staff_admin_keuangan', 'finance'])) {
+        $user = auth()->user();
+        if (!$user || !$user->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'admin_unit', 'staff_admin_keuangan', 'finance'])) {
             abort(403, 'Akses Ditolak');
         }
 
-        DB::transaction(function () use ($bill) {
-            $bill->update([
-                'paid_amount' => $bill->final_amount,
+        // Enforce unit isolation for non-global finance/admin roles
+        if (!$user->hasAnyRole(['super_admin_yayasan', 'admin_yayasan'])) {
+            $unitId = session('active_unit_id');
+            if (!$unitId || !$bill->student || (int) $bill->student->unit_id !== (int) $unitId) {
+                abort(403, 'Akses Ditolak: Unit tagihan tidak sesuai.');
+            }
+        }
+
+        $processed = DB::transaction(function () use ($bill) {
+            $lockedBill = StudentBill::whereKey($bill->id)->lockForUpdate()->firstOrFail();
+
+            if ($lockedBill->status === 'paid') {
+                return false;
+            }
+
+            $remainingAmount = max(0, (float) $lockedBill->final_amount - (float) $lockedBill->paid_amount);
+
+            $lockedBill->update([
+                'paid_amount' => $lockedBill->final_amount,
                 'status' => 'paid',
             ]);
 
-            // Create Transaction record if not existing
-            \App\Modules\Finance\Models\Transaction::create([
-                'student_id' => $bill->student_id,
-                'user_id' => auth()->id(),
-                'transaction_code' => 'TRX/' . date('Y/m/') . sprintf('%04d', $bill->id),
-                'amount' => $bill->final_amount,
-                'payment_method' => 'transfer',
-                'source' => 'manual_proof_confirm',
-                'notes' => 'Konfirmasi pembayaran: ' . ($bill->description ?? 'SPP'),
-                'transaction_date' => now(),
-                'allocated_amount' => $bill->final_amount,
-            ]);
+            if ($remainingAmount > 0) {
+                $trx = \App\Modules\Finance\Models\Transaction::create([
+                    'student_id' => $lockedBill->student_id,
+                    'user_id' => auth()->id(),
+                    'transaction_code' => 'TRX/' . date('Y/m/') . sprintf('%04d', $lockedBill->id) . '-' . strtoupper(Str::random(4)),
+                    'amount' => $remainingAmount,
+                    'payment_method' => 'transfer',
+                    'source' => 'manual_proof_confirm',
+                    'notes' => 'Konfirmasi pembayaran: ' . ($lockedBill->description ?? 'SPP'),
+                    'transaction_date' => now(),
+                    'allocated_amount' => $remainingAmount,
+                ]);
+
+                $lockedBill->transactions()->attach($trx->id, [
+                    'amount' => $remainingAmount,
+                ]);
+            }
+
+            return true;
         });
+
+        if (!$processed) {
+            return back()->with('warning', 'Tagihan ini sudah berstatus LUNAS sebelumnya.');
+        }
 
         return back()->with('success', 'Pembayaran berhasil diverifikasi & status tagihan LUNAS!');
     }

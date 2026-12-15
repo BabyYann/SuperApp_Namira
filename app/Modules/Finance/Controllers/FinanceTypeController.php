@@ -85,6 +85,15 @@ class FinanceTypeController extends Controller
             abort(403, 'Akses Ditolak: Anda tidak dapat menghapus data jenis biaya dari unit lain.');
         }
 
+        // Guard against cascade-deleting existing (including paid) student bills
+        $hasLinkedBills = \App\Modules\Finance\Models\StudentBill::withTrashed()
+            ->where('finance_type_id', $financeType->id)
+            ->exists();
+
+        if ($hasLinkedBills) {
+            return redirect()->back()->with('error', 'Jenis biaya tidak dapat dihapus karena masih digunakan pada riwayat tagihan siswa. Nonaktifkan statusnya saja agar arsip keuangan tetap aman.');
+        }
+
         $financeType->delete();
 
         return redirect()->back()->with('success', 'Jenis Biaya berhasil dihapus.');

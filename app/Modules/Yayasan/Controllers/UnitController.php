@@ -434,12 +434,37 @@ class UnitController extends Controller
             abort(403, 'Akses Ditolak: Hanya Admin Yayasan yang dapat menghapus unit.');
         }
 
-        // Delete logo if exists
-        if ($unit->logo) {
-            Storage::disk('public')->delete($unit->logo);
+        // Guard against catastrophic multi-module cascade wipeout
+        $checks = [
+            'students' => 'data siswa',
+            'teachers' => 'data guru',
+            'staff' => 'data staf',
+            'classrooms' => 'data kelas',
+            'finance_types' => 'jenis biaya keuangan',
+            'spmb_applicants' => 'pendaftar SPMB',
+        ];
+        $blockers = [];
+        foreach ($checks as $table => $label) {
+            if (\Illuminate\Support\Facades\Schema::hasTable($table)
+                && \Illuminate\Support\Facades\DB::table($table)->where('unit_id', $unit->id)->exists()
+            ) {
+                $blockers[] = $label;
+            }
         }
 
+        if (!empty($blockers)) {
+            return redirect()->back()->with(
+                'error',
+                'Unit pendidikan tidak dapat dihapus karena masih memiliki ' . implode(', ', $blockers) . '.'
+            );
+        }
+
+        $logoToDelete = $unit->logo;
         $unit->delete();
+
+        if ($logoToDelete) {
+            Storage::disk('public')->delete($logoToDelete);
+        }
 
         return redirect()->route('yayasan.units.index')->with('success', 'Unit pendidikan berhasil dihapus.');
     }

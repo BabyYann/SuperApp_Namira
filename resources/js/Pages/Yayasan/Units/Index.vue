@@ -248,19 +248,21 @@ const deleteUnit = () => {
                                         </div>
                                     </td>
                                     <td class="p-6 text-right sticky right-0 bg-white/0 group-hover:bg-teal-50/0 transition-colors z-10">
-                                        <div class="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-all transform translate-x-2 group-hover:translate-x-0">
-                                            <Link :href="route('yayasan.units.show', unit.id)" class="p-2.5 text-gray-400 hover:text-blue-500 hover:bg-blue-50 rounded-xl transition-all duration-200 border border-transparent hover:border-blue-100" title="Lihat Profil">
-                                                <EyeIcon class="w-5 h-5" />
+                                        <div class="flex justify-end gap-1.5">
+                                            <Link :href="route('yayasan.units.show', unit.id)" class="p-2 text-slate-600 bg-slate-50 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-all duration-200 border border-slate-200/80 hover:border-blue-200" title="Lihat Profil" :aria-label="`Lihat profil ${unit.name}`">
+                                                <EyeIcon class="w-4 h-4" />
                                             </Link>
-                                            <Link :href="route('yayasan.units.edit', unit.id)" class="p-2.5 text-gray-400 hover:text-namira-teal hover:bg-teal-50 rounded-xl transition-all duration-200 border border-transparent hover:border-teal-100" title="Edit Unit">
-                                                <PencilSquareIcon class="w-5 h-5" />
+                                            <Link :href="route('yayasan.units.edit', unit.id)" class="p-2 text-slate-600 bg-slate-50 hover:text-namira-teal hover:bg-teal-50 rounded-xl transition-all duration-200 border border-slate-200/80 hover:border-teal-200" title="Edit Unit" :aria-label="`Edit ${unit.name}`">
+                                                <PencilSquareIcon class="w-4 h-4" />
                                             </Link>
                                             <button 
+                                                type="button"
                                                 @click="confirmDelete(unit)" 
-                                                class="p-2.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all duration-200 border border-transparent hover:border-red-100 cursor-pointer" 
+                                                class="p-2 text-slate-600 bg-slate-50 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all duration-200 border border-slate-200/80 hover:border-rose-200 cursor-pointer" 
                                                 title="Hapus Unit"
+                                                :aria-label="`Hapus ${unit.name}`"
                                             >
-                                                <TrashIcon class="w-5 h-5 pointer-events-none" />
+                                                <TrashIcon class="w-4 h-4 pointer-events-none" />
                                             </button>
                                         </div>
                                     </td>

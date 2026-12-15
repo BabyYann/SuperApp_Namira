@@ -5,22 +5,61 @@ namespace App\Modules\Academic\Controllers;
 use App\Http\Controllers\Controller;
 use App\Modules\Academic\Models\Classroom;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class ClassroomController extends Controller
 {
-    private function isAdminUser($user): bool
+    private function isGlobalAdmin($user, bool $allowOversight = false): bool
     {
         if (!$user) return false;
-        if ($user->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'admin_unit', 'kepala_sekolah', 'staff_yayasan', 'staff_unit'])) {
+        $roles = $allowOversight
+            ? ['super_admin_yayasan', 'admin_yayasan', 'pembina_yayasan', 'pengawas_yayasan']
+            : ['super_admin_yayasan', 'admin_yayasan'];
+
+        if ($user->hasAnyRole($roles)) {
             return true;
         }
-        return \Illuminate\Support\Facades\DB::table('model_has_roles')
+        return DB::table('model_has_roles')
             ->join('roles', 'model_has_roles.role_id', '=', 'roles.id')
             ->where('model_has_roles.model_id', $user->id)
             ->where('model_has_roles.model_type', get_class($user))
-            ->whereIn('roles.name', ['super_admin_yayasan', 'admin_yayasan', 'admin_unit', 'kepala_sekolah', 'staff_yayasan', 'staff_unit'])
+            ->whereIn('roles.name', $roles)
             ->exists();
+    }
+
+    private function isAdminUser($user): bool
+    {
+        if (!$user) return false;
+        $roles = ['super_admin_yayasan', 'admin_yayasan', 'admin_unit', 'kepala_sekolah', 'staff_yayasan', 'staff_unit'];
+        if ($user->hasAnyRole($roles)) {
+            return true;
+        }
+        return DB::table('model_has_roles')
+            ->join('roles', 'model_has_roles.role_id', '=', 'roles.id')
+            ->where('model_has_roles.model_id', $user->id)
+            ->where('model_has_roles.model_type', get_class($user))
+            ->whereIn('roles.name', $roles)
+            ->exists();
+    }
+
+    private function canAccessClassroomUnit($user, Classroom $classroom, bool $allowOversight = false): bool
+    {
+        if (!$user) return false;
+        if ($this->isGlobalAdmin($user, $allowOversight)) {
+            return true;
+        }
+        $activeUnitId = session('active_unit_id')
+            ?: ($user->teacher_profile?->unit_id ?: null);
+
+        if (!$activeUnitId) {
+            return false;
+        }
+
+        return (int) $classroom->unit_id === (int) $activeUnitId;
     }
 
     public function index()
@@ -55,47 +94,56 @@ class ClassroomController extends Controller
 
     public function store(Request $request)
     {
-        if (!$this->isAdminUser(auth()->user())) {
+        $user = auth()->user();
+        if (!$this->isAdminUser($user)) {
             abort(403, 'Akses Ditolak: Hanya Admin yang dapat menambah data kelas.');
         }
 
-        $unitId = session('active_unit_id') 
-            ?? \Illuminate\Support\Facades\DB::table('model_has_roles')->where('model_id', auth()->id())->whereNotNull('team_id')->value('team_id')
-            ?? \App\Modules\Yayasan\Models\Unit::first()->id;
+        $unitId = session('active_unit_id')
+            ?? DB::table('model_has_roles')->where('model_id', auth()->id())->whereNotNull('team_id')->value('team_id');
+        if (!$unitId && $this->isGlobalAdmin($user)) {
+            $unitId = \App\Modules\Yayasan\Models\Unit::first()?->id;
+        }
+        if (!$unitId) {
+            abort(403, 'Akses Ditolak: Unit sekolah aktif belum ditentukan.');
+        }
 
-         $validated = $request->validate([
-             'name' => 'required|string|max:50',
-             'level' => 'required|string|max:10',
-             'homeroom_teacher_id' => 'nullable|exists:teachers,id',
-         ]);
+        $validated = $request->validate([
+            'name' => 'required|string|max:50',
+            'level' => 'required|string|max:10',
+            'homeroom_teacher_id' => ['nullable', Rule::exists('teachers', 'id')->where('unit_id', $unitId)],
+        ], [
+            'homeroom_teacher_id.exists' => 'Wali kelas yang dipilih bukan guru dari unit sekolah ini.',
+        ]);
 
-         try {
-             $classroom = Classroom::create([
-                 'unit_id' => $unitId,
-                 'name' => $validated['name'],
-                 'level' => $validated['level'],
-                 'homeroom_teacher_id' => $validated['homeroom_teacher_id'],
-             ]);
+        try {
+            $classroom = Classroom::create([
+                'unit_id' => $unitId,
+                'name' => $validated['name'],
+                'level' => $validated['level'],
+                'homeroom_teacher_id' => $validated['homeroom_teacher_id'] ?? null,
+            ]);
 
-             if ($classroom->homeroom_teacher_id) {
-                 $this->syncHomeroomTeacherRole($classroom->homeroom_teacher_id, $unitId);
-             }
+            if ($classroom->homeroom_teacher_id) {
+                $this->syncHomeroomTeacherRole($classroom->homeroom_teacher_id, $unitId);
+            }
 
-             return redirect()->back()->with('success', 'Kelas berhasil dibuat.');
-         } catch (\Exception $e) {
-             return redirect()->back()->with('error', 'Gagal membuat kelas. Silakan coba lagi.');
-         }
+            return redirect()->back()->with('success', 'Kelas berhasil dibuat.');
+        } catch (\Throwable $e) {
+            Log::error('Failed to create classroom: ' . $e->getMessage(), ['exception' => $e]);
+            return redirect()->back()->with('error', 'Gagal membuat kelas. Silakan coba lagi.');
+        }
     }
 
     public function edit(Classroom $classroom)
     {
-         // Handled by Modal in Index
+        // Handled by Modal in Index
     }
 
     public function update(Request $request, Classroom $classroom)
     {
         $user = auth()->user();
-        if (!$this->isAdminUser($user) && $classroom->unit_id != session('active_unit_id')) {
+        if (!$this->canAccessClassroomUnit($user, $classroom, false)) {
             abort(403, 'Akses Ditolak: Anda tidak dapat mengubah data kelas dari unit lain.');
         }
 
@@ -110,16 +158,21 @@ class ClassroomController extends Controller
         }
 
         $validated = $request->validate([
-             'name' => 'required|string|max:50',
-             'level' => 'required|string|max:10',
-             'homeroom_teacher_id' => 'nullable|exists:teachers,id',
-         ]);
+            'name' => 'required|string|max:50',
+            'level' => 'required|string|max:10',
+            'homeroom_teacher_id' => ['nullable', Rule::exists('teachers', 'id')->where('unit_id', $classroom->unit_id)],
+        ], [
+            'homeroom_teacher_id.exists' => 'Wali kelas yang dipilih bukan guru dari unit kelas ini.',
+        ]);
 
         $oldTeacherId = $classroom->homeroom_teacher_id;
-        $classroom->update($validated);
+        $classroom->update([
+            'name' => $validated['name'],
+            'level' => $validated['level'],
+            'homeroom_teacher_id' => $validated['homeroom_teacher_id'] ?? null,
+        ]);
         $newTeacherId = $classroom->homeroom_teacher_id;
 
-        // Sync roles for both old and new homeroom teacher
         if ($oldTeacherId) {
             $this->syncHomeroomTeacherRole($oldTeacherId, $classroom->unit_id);
         }
@@ -132,14 +185,17 @@ class ClassroomController extends Controller
 
     public function show(Classroom $classroom)
     {
-        if (!$this->isAdminUser(auth()->user()) && $classroom->unit_id != session('active_unit_id')) abort(403);
+        $user = auth()->user();
+        if (!$this->canAccessClassroomUnit($user, $classroom, true)) {
+            abort(403, 'Akses Ditolak: Anda tidak dapat mengakses kelas dari unit lain.');
+        }
 
-        $classroom->load(['homeroomTeacher', 'students' => function($q) {
+        $classroom->load(['homeroomTeacher', 'students' => function ($q) {
             $q->orderBy('full_name');
         }]);
 
-        // Get students in this Unit who are NOT in any class for this Academic Year
-        $availableStudents = \App\Modules\Academic\Models\Student::where('unit_id', session('active_unit_id'))
+        // Get students in this classroom's Unit who are NOT in any class
+        $availableStudents = \App\Modules\Academic\Models\Student::where('unit_id', $classroom->unit_id)
             ->whereNull('classroom_id')
             ->orderBy('full_name')
             ->get();
@@ -147,14 +203,14 @@ class ClassroomController extends Controller
         return Inertia::render('Academic/Classrooms/Show', [
             'classroom' => $classroom,
             'availableStudents' => $availableStudents,
-            'isHomeroomTeacher' => auth()->user()->teacher_profile && auth()->user()->teacher_profile->id === $classroom->homeroom_teacher_id,
+            'isHomeroomTeacher' => $user->teacher_profile && $user->teacher_profile->id === $classroom->homeroom_teacher_id,
         ]);
     }
 
     public function addStudent(Request $request, Classroom $classroom)
     {
         $user = auth()->user();
-        if (!$this->isAdminUser($user) && $classroom->unit_id != session('active_unit_id')) {
+        if (!$this->canAccessClassroomUnit($user, $classroom, false)) {
             abort(403, 'Akses Ditolak: Anda tidak dapat mengakses kelas dari unit lain.');
         }
 
@@ -170,20 +226,20 @@ class ClassroomController extends Controller
 
         $request->validate([
             'student_ids' => 'required|array',
-            'student_ids.*' => 'exists:students,id'
+            'student_ids.*' => ['integer', Rule::exists('students', 'id')->where('unit_id', $classroom->unit_id)],
         ]);
 
-        \App\Modules\Academic\Models\Student::whereIn('id', $request->student_ids)
-            ->where('unit_id', session('active_unit_id'))
+        $updated = \App\Modules\Academic\Models\Student::whereIn('id', $request->student_ids)
+            ->where('unit_id', $classroom->unit_id)
             ->update(['classroom_id' => $classroom->id]);
 
-        return redirect()->back()->with('success', count($request->student_ids) . ' Siswa berhasil ditambahkan ke kelas.');
+        return redirect()->back()->with('success', $updated . ' Siswa berhasil ditambahkan ke kelas.');
     }
 
     public function removeStudent(Classroom $classroom, \App\Modules\Academic\Models\Student $student)
     {
         $user = auth()->user();
-        if (!$this->isAdminUser($user) && $classroom->unit_id != session('active_unit_id')) {
+        if (!$this->canAccessClassroomUnit($user, $classroom, false)) {
             abort(403, 'Akses Ditolak: Anda tidak dapat mengakses kelas dari unit lain.');
         }
 
@@ -213,22 +269,42 @@ class ClassroomController extends Controller
             abort(403, 'Akses Ditolak: Hanya Admin yang dapat menghapus data kelas.');
         }
 
-        if (!$this->isAdminUser($user) && $classroom->unit_id != session('active_unit_id')) {
+        if (!$this->canAccessClassroomUnit($user, $classroom, false)) {
             abort(403, 'Akses Ditolak: Anda tidak dapat menghapus kelas dari unit lain.');
         }
-        
+
+        // Guard against wiping historical schedules, teaching journals, attendance, or active rosters
+        $blockers = [];
+        if ($classroom->students()->exists()) {
+            $blockers[] = 'siswa aktif';
+        }
+        if (Schema::hasTable('class_schedules') && DB::table('class_schedules')->where('classroom_id', $classroom->id)->exists()) {
+            $blockers[] = 'jadwal pelajaran';
+        }
+        if (Schema::hasTable('teaching_journals') && DB::table('teaching_journals')->where('classroom_id', $classroom->id)->exists()) {
+            $blockers[] = 'jurnal mengajar';
+        }
+        if (Schema::hasTable('student_attendances') && DB::table('student_attendances')->where('classroom_id', $classroom->id)->exists()) {
+            $blockers[] = 'riwayat absensi siswa';
+        }
+
+        if (!empty($blockers)) {
+            return redirect()->back()->with(
+                'error',
+                'Kelas tidak dapat dihapus karena masih terhubung dengan ' . implode(', ', $blockers) . '. Keluarkan siswa atau arsipkan terlebih dahulu agar data riwayat tidak ikut terhapus.'
+            );
+        }
+
         $teacherId = $classroom->homeroom_teacher_id;
         $unitId = $classroom->unit_id;
 
-        $classroom->students()->update(['classroom_id' => null]);
-        
         $classroom->delete();
 
         if ($teacherId) {
             $this->syncHomeroomTeacherRole($teacherId, $unitId);
         }
 
-        return redirect()->back()->with('success', 'Kelas dihapus.');
+        return redirect()->back()->with('success', 'Kelas berhasil dihapus.');
     }
 
     /**
@@ -244,23 +320,25 @@ class ClassroomController extends Controller
         $user = \App\Models\User::find($teacher->user_id);
         if (!$user) return;
 
-        // Check if teacher is assigned as homeroom teacher for ANY class in this unit
         $isHomeroomTeacher = \App\Modules\Academic\Models\Classroom::where('unit_id', $unitId)
             ->where('homeroom_teacher_id', $teacherId)
             ->exists();
 
-        setPermissionsTeamId($unitId);
+        $previousTeamId = function_exists('getPermissionsTeamId') ? getPermissionsTeamId() : null;
+        try {
+            setPermissionsTeamId($unitId);
 
-        if ($isHomeroomTeacher) {
-            if (!$user->hasRole('wali_kelas')) {
-                $user->assignRole('wali_kelas');
+            if ($isHomeroomTeacher) {
+                if (!$user->hasRole('wali_kelas')) {
+                    $user->assignRole('wali_kelas');
+                }
+            } else {
+                if ($user->hasRole('wali_kelas')) {
+                    $user->removeRole('wali_kelas');
+                }
             }
-        } else {
-            if ($user->hasRole('wali_kelas')) {
-                $user->removeRole('wali_kelas');
-            }
+        } finally {
+            setPermissionsTeamId($previousTeamId);
         }
-
-        setPermissionsTeamId(session('active_unit_id'));
     }
 }

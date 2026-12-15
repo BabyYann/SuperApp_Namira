@@ -224,11 +224,11 @@ const deleteItem = () => {
                             </div>
                         </div>
                         
-                        <div class="flex justify-end gap-2 mt-4 pt-4 border-t border-gray-100 opacity-0 group-hover:opacity-100 transition-all">
-                            <button @click="openEditModal(category)" class="p-2 rounded-xl text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition-colors">
+                        <div class="flex justify-end gap-1.5 mt-4 pt-4 border-t border-gray-100">
+                            <button type="button" @click="openEditModal(category)" class="p-2 rounded-xl text-slate-600 bg-slate-50 hover:text-amber-700 hover:bg-amber-50 border border-slate-200/80 hover:border-amber-200 transition-colors cursor-pointer" title="Edit Kategori" :aria-label="`Edit ${category.name}`">
                                 <PencilSquareIcon class="w-4 h-4" />
                             </button>
-                            <button @click="confirmDelete(category)" class="p-2 rounded-xl text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors" :disabled="category.inventories_count > 0">
+                            <button type="button" @click="confirmDelete(category)" class="p-2 rounded-xl text-slate-600 bg-slate-50 hover:text-rose-700 hover:bg-rose-50 border border-slate-200/80 hover:border-rose-200 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed" :disabled="category.inventories_count > 0" title="Hapus Kategori" :aria-label="`Hapus ${category.name}`">
                                 <TrashIcon class="w-4 h-4" />
                             </button>
                         </div>

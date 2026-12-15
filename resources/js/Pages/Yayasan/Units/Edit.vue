@@ -156,7 +156,9 @@ const submit = () => {
                                         v-if="logoPreview && !isCompressing" 
                                         type="button"
                                         @click="removeLogo" 
-                                        class="absolute top-1 right-1 p-1 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+                                        class="absolute top-1 right-1 p-1 bg-red-500 hover:bg-red-600 text-white rounded-full shadow-sm transition-colors cursor-pointer"
+                                        title="Hapus logo"
+                                        aria-label="Hapus logo"
                                     >
                                         <XMarkIcon class="w-4 h-4" />
                                     </button>

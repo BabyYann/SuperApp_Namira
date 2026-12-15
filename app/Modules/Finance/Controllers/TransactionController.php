@@ -71,7 +71,8 @@ class TransactionController extends Controller
 
     public function store(Request $request)
     {
-        if (!auth()->user()->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'admin_unit', 'staff_admin_keuangan', 'finance'])) {
+        $user = auth()->user();
+        if (!$user || !$user->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'admin_unit', 'staff_admin_keuangan', 'finance'])) {
             abort(403, 'Akses Ditolak');
         }
 
@@ -84,9 +85,18 @@ class TransactionController extends Controller
             'bill_id' => 'nullable|exists:student_bills,id',
         ]);
 
+        // Enforce unit isolation for non-global finance/admin roles
+        if (!$user->hasAnyRole(['super_admin_yayasan', 'admin_yayasan'])) {
+            $unitId = session('active_unit_id');
+            $student = Student::find($validated['student_id']);
+            if (!$unitId || !$student || (int) $student->unit_id !== (int) $unitId) {
+                abort(403, 'Akses Ditolak: Siswa bukan berasal dari unit Anda.');
+            }
+        }
+
         DB::transaction(function () use ($validated) {
             $code = 'TRX/' . date('Y/m/') . strtoupper(Str::random(6));
-            Transaction::create([
+            $trx = Transaction::create([
                 'student_id' => $validated['student_id'],
                 'user_id' => auth()->id(),
                 'transaction_code' => $code,
@@ -99,14 +109,24 @@ class TransactionController extends Controller
             ]);
 
             if (!empty($validated['bill_id'])) {
-                $bill = StudentBill::find($validated['bill_id']);
+                $bill = StudentBill::whereKey($validated['bill_id'])
+                    ->where('student_id', $validated['student_id'])
+                    ->lockForUpdate()
+                    ->first();
                 if ($bill) {
-                    $newPaid = $bill->paid_amount + $validated['amount'];
-                    $status = $newPaid >= $bill->final_amount ? 'paid' : 'partial';
+                    $remainingBefore = max(0, (float) $bill->final_amount - (float) $bill->paid_amount);
+                    $allocatedToBill = min((float) $validated['amount'], $remainingBefore);
+                    $newPaid = (float) $bill->paid_amount + (float) $validated['amount'];
+                    $status = $newPaid >= (float) $bill->final_amount ? 'paid' : 'partial';
                     $bill->update([
-                        'paid_amount' => min($newPaid, $bill->final_amount),
+                        'paid_amount' => min($newPaid, (float) $bill->final_amount),
                         'status' => $status,
                     ]);
+                    if ($allocatedToBill > 0) {
+                        $bill->transactions()->attach($trx->id, [
+                            'amount' => $allocatedToBill,
+                        ]);
+                    }
                 }
             }
         });

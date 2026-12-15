@@ -999,12 +999,12 @@ const getMateriText = (item) => {
                             <p class="text-xs font-bold text-slate-400">Tidak ada jadwal</p>
                             <p class="text-[10px] text-slate-400/80 mt-0.5">Santai sejenak ☕</p>
                             
-                            <!-- Quick add button on hover if canManage -->
+                            <!-- Quick add button if canManage -->
                             <button 
                                 v-if="canManage && (selectedClassroomId || selectedClassroom)"
                                 @click="openAddModalForDay(day)"
                                 type="button"
-                                class="mt-3 opacity-0 group-hover:opacity-100 px-2.5 py-1 bg-white hover:bg-teal-50 border border-slate-200 hover:border-teal-200 text-teal-800 rounded-lg text-[10px] font-bold shadow-2xs transition-all flex items-center gap-1 cursor-pointer"
+                                class="mt-3 px-2.5 py-1 bg-white hover:bg-teal-50 border border-slate-200 hover:border-teal-200 text-teal-800 rounded-lg text-[10px] font-bold shadow-2xs transition-all flex items-center gap-1 cursor-pointer"
                             >
                                 <PlusIcon class="w-3 h-3 stroke-[2.5]" />
                                 <span>Tambah</span>
@@ -1046,18 +1046,22 @@ const getMateriText = (item) => {
                             </div>
 
                             <!-- Actions (For Admin / Yayasan / Koordinator Kurikulum) -->
-                            <div v-if="canManage" class="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity print:hidden">
+                            <div v-if="canManage" class="absolute top-2 right-2 flex gap-1 print:hidden">
                                 <button 
+                                    type="button"
                                     @click="openAddModal(item)"
-                                    class="p-1 text-slate-400 hover:text-[#0B7068] hover:bg-teal-50 bg-white rounded-lg shadow-2xs border border-slate-100 transition-colors cursor-pointer"
+                                    class="p-1 text-slate-500 hover:text-[#0B7068] hover:bg-teal-50 bg-white rounded-lg shadow-2xs border border-slate-200/80 transition-colors cursor-pointer"
                                     title="Edit Jadwal"
+                                    aria-label="Edit jadwal"
                                 >
                                     <PencilSquareIcon class="w-3.5 h-3.5" />
                                 </button>
                                 <button 
+                                    type="button"
                                     @click="deleteSchedule(item.id)"
-                                    class="p-1 text-slate-400 hover:text-red-500 hover:bg-red-50 bg-white rounded-lg shadow-2xs border border-slate-100 transition-colors cursor-pointer"
+                                    class="p-1 text-slate-500 hover:text-rose-600 hover:bg-rose-50 bg-white rounded-lg shadow-2xs border border-slate-200/80 transition-colors cursor-pointer"
                                     title="Hapus Jadwal"
+                                    aria-label="Hapus jadwal"
                                 >
                                     <TrashIcon class="w-3.5 h-3.5" />
                                 </button>

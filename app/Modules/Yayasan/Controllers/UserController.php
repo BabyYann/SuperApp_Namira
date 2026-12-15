@@ -567,9 +567,34 @@ class UserController extends Controller
                 ->where('model_id', $user->id)
                 ->value('team_id');
 
-            if ($userUnitId != session('active_unit_id')) {
+            if (!$userUnitId || (int) $userUnitId !== (int) session('active_unit_id')) {
                 abort(403, 'Akses Ditolak: Anda tidak dapat menghapus pengguna dari unit lain.');
             }
+        }
+
+        // Guard against cascade-deleting linked academic/employee/counseling/attendance records
+        $checks = [
+            ['students', 'user_id', 'profil siswa'],
+            ['teachers', 'user_id', 'profil guru'],
+            ['staff', 'user_id', 'profil staf'],
+            ['employee_attendances', 'user_id', 'riwayat presensi pegawai'],
+            ['counseling_sessions', 'counselor_id', 'sesi konseling'],
+        ];
+        $blockers = [];
+        foreach ($checks as [$table, $col, $label]) {
+            if (\Illuminate\Support\Facades\Schema::hasTable($table)
+                && \Illuminate\Support\Facades\Schema::hasColumn($table, $col)
+                && \DB::table($table)->where($col, $user->id)->exists()
+            ) {
+                $blockers[] = $label;
+            }
+        }
+
+        if (!empty($blockers)) {
+            return redirect()->back()->with(
+                'error',
+                'Pengguna tidak dapat dihapus karena masih terhubung dengan ' . implode(', ', $blockers) . '. Lepaskan/kelola profil terkait terlebih dahulu agar data tidak ikut terhapus.'
+            );
         }
 
         $user->delete();

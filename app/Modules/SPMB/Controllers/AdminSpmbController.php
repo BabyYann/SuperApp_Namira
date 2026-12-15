@@ -1182,13 +1182,17 @@ class AdminSpmbController extends Controller
             abort(403, 'Akses Ditolak: Hanya Administrator yang berwenang menghapus data calon siswa.');
         }
 
+        // Prevent deleting already-enrolled applicants to protect active academic & financial student records
+        if ($applicant->status === 'enrolled' || !empty($applicant->enrolled_student_id)) {
+            return back()->with('error', 'Data pendaftar yang sudah berstatus terdaftar (enrolled) sebagai siswa aktif tidak dapat dihapus permanen.');
+        }
+
         $unitId = $applicant->unit_id;
         $fullName = $applicant->full_name;
         $regNumber = $applicant->registration_number;
         $unitSlug = app(SpmbService::class)->resolveUnitSlug($applicant->unit);
         $parentUser = $applicant->user;
 
-        // 1. Hapus file-file berkas fisik dari storage
         $fileFields = [
             'photo_path',
             'family_card_path',
@@ -1199,29 +1203,51 @@ class AdminSpmbController extends Controller
             'settlement_payment_proof',
             'evaluation_document_path',
         ];
-
+        $filesToDelete = [];
         foreach ($fileFields as $field) {
-            if ($applicant->$field && Storage::disk('public')->exists($applicant->$field)) {
-                Storage::disk('public')->delete($applicant->$field);
+            if (!empty($applicant->$field)) {
+                $filesToDelete[] = $applicant->$field;
             }
         }
-
-        // Hapus folder registrasi jika ada
         $folder = "spmb/{$unitSlug}/{$regNumber}";
-        if (Storage::disk('public')->exists($folder)) {
-            Storage::disk('public')->deleteDirectory($folder);
-        }
 
-        // 2. Hapus data applicant
-        $applicant->delete();
+        \Illuminate\Support\Facades\DB::transaction(function () use ($applicant, $parentUser, $filesToDelete, $folder) {
+            $applicant->delete();
 
-        // 3. Bersihkan akun parent jika akun khusus SPMB dan tidak memiliki pendaftar lain
-        if ($parentUser && str_ends_with($parentUser->email, '@spmb.namiraschool.com')) {
-            $otherApplicants = SpmbApplicant::where('user_id', $parentUser->id)->count();
-            if ($otherApplicants === 0 && !$parentUser->hasAnyRole(['super_admin_yayasan', 'admin_yayasan', 'admin_unit', 'guru', 'wali_kelas', 'panitia_spmb'])) {
-                $parentUser->delete();
+            // Clean up dedicated SPMB parent account ONLY if it owns zero other applicants/students/teachers/staff
+            if ($parentUser && str_ends_with($parentUser->email, '@spmb.namiraschool.com')) {
+                $otherApplicants = SpmbApplicant::where('user_id', $parentUser->id)->count();
+                $hasLinkedAcademicOrStaff = \Illuminate\Support\Facades\DB::table('students')->where('user_id', $parentUser->id)->exists()
+                    || \Illuminate\Support\Facades\DB::table('teachers')->where('user_id', $parentUser->id)->exists()
+                    || \Illuminate\Support\Facades\DB::table('staff')->where('user_id', $parentUser->id)->exists();
+
+                $hasProtectedRole = \Illuminate\Support\Facades\DB::table('model_has_roles')
+                    ->join('roles', 'roles.id', '=', 'model_has_roles.role_id')
+                    ->where('model_has_roles.model_id', $parentUser->id)
+                    ->where('model_has_roles.model_type', get_class($parentUser))
+                    ->whereIn('roles.name', [
+                        'super_admin_yayasan', 'admin_yayasan', 'admin_unit',
+                        'guru', 'teacher', 'wali_kelas', 'panitia_spmb',
+                        'staff_unit', 'staff_yayasan', 'siswa', 'student',
+                    ])
+                    ->exists();
+
+                if ($otherApplicants === 0 && !$hasLinkedAcademicOrStaff && !$hasProtectedRole) {
+                    $parentUser->delete();
+                }
             }
-        }
+
+            \Illuminate\Support\Facades\DB::afterCommit(function () use ($filesToDelete, $folder) {
+                foreach ($filesToDelete as $path) {
+                    if (Storage::disk('public')->exists($path)) {
+                        Storage::disk('public')->delete($path);
+                    }
+                }
+                if (Storage::disk('public')->exists($folder)) {
+                    Storage::disk('public')->deleteDirectory($folder);
+                }
+            });
+        });
 
         return redirect()->route('spmb.admin.index', ['unit_id' => $unitId])->with('success', "Data calon siswa {$fullName} ({$regNumber}) berhasil dihapus permanen.");
     }

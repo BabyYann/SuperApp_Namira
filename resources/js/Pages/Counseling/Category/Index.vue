@@ -177,11 +177,11 @@ const getTypeColor = (type) => {
                                 </div>
                             </td>
                             <td class="px-6 py-4 text-right">
-                                <div class="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-all transform translate-x-2 group-hover:translate-x-0">
-                                    <button @click="openModal(cat)" class="p-2 rounded-xl text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition-colors border border-transparent hover:border-amber-100" title="Edit">
+                                <div class="flex justify-end gap-1.5">
+                                    <button type="button" @click="openModal(cat)" class="p-2 rounded-xl text-slate-600 bg-slate-50 hover:text-amber-700 hover:bg-amber-50 transition-colors border border-slate-200/80 hover:border-amber-200 cursor-pointer" title="Edit" :aria-label="`Edit ${cat.name}`">
                                         <PencilSquareIcon class="w-4 h-4" />
                                     </button>
-                                    <button @click="confirmDelete(cat)" class="p-2 rounded-xl text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors border border-transparent hover:border-red-100" title="Hapus">
+                                    <button type="button" @click="confirmDelete(cat)" class="p-2 rounded-xl text-slate-600 bg-slate-50 hover:text-rose-700 hover:bg-rose-50 transition-colors border border-slate-200/80 hover:border-rose-200 cursor-pointer" title="Hapus" :aria-label="`Hapus ${cat.name}`">
                                         <TrashIcon class="w-4 h-4" />
                                     </button>
                                 </div>

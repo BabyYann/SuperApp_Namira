@@ -227,22 +227,22 @@ const canManageClass = (classroom) => {
                         </div>
                     </div>
 
-                    <div class="flex flex-col gap-3 mt-4 pl-2 opacity-0 group-hover:opacity-100 transition-all duration-300 translate-y-2 group-hover:translate-y-0">
+                    <div class="flex flex-col gap-3 mt-4 pl-2 transition-all duration-200">
                         <Link 
                             :href="route('yayasan.classrooms.show', classroom.id)"
-                            class="w-full py-2.5 bg-namira-teal text-white rounded-xl font-bold text-sm text-center shadow-lg shadow-namira-teal/20 hover:bg-teal-600 transition-all active:scale-95"
+                            class="w-full py-2.5 bg-namira-teal text-white rounded-xl font-bold text-sm text-center shadow-md shadow-namira-teal/20 hover:bg-teal-600 transition-all active:scale-95"
                         >
                             {{ canManageClass(classroom) ? 'Kelola Siswa' : 'Lihat Detail' }}
                         </Link>
                         
                         <!-- Actions only for Admin or Homeroom Teacher -->
                         <div v-if="canManageClass(classroom)" class="flex justify-end gap-3 border-t border-gray-100 pt-3">
-                            <button @click="openEditModal(classroom)" class="text-xs font-bold text-gray-500 hover:text-namira-teal flex items-center gap-1 transition-colors">
+                            <button type="button" @click="openEditModal(classroom)" class="text-xs font-bold text-slate-600 hover:text-namira-teal flex items-center gap-1 transition-colors cursor-pointer">
                                 <PencilSquareIcon class="w-4 h-4" />
                                 Edit
                             </button>
                             <!-- Only Admin can delete -->
-                            <button v-if="!isOnlyTeacher" @click="confirmDelete(classroom)" class="text-xs font-bold text-gray-400 hover:text-red-600 flex items-center gap-1 transition-colors">
+                            <button v-if="!isOnlyTeacher" type="button" @click="confirmDelete(classroom)" class="text-xs font-bold text-slate-500 hover:text-rose-600 flex items-center gap-1 transition-colors cursor-pointer">
                                 <TrashIcon class="w-4 h-4" />
                                 Hapus
                             </button>

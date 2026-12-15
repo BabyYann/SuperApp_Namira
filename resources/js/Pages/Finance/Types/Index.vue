@@ -307,11 +307,11 @@ const cycleMap = {
                                         </span>
                                     </td>
                                     <td class="px-6 py-4 text-right">
-                                        <div class="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                                            <button @click="openEditModal(type)" class="p-2 rounded-xl text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition-all" title="Edit">
+                                        <div class="flex justify-end gap-1.5">
+                                            <button type="button" @click="openEditModal(type)" class="p-2 rounded-xl text-slate-600 bg-slate-50 hover:text-amber-700 hover:bg-amber-50 border border-slate-200/80 hover:border-amber-200 transition-all cursor-pointer" title="Edit" :aria-label="`Edit ${type.name}`">
                                                 <PencilSquareIcon class="w-4 h-4" />
                                             </button>
-                                            <button @click="confirmDelete(type)" class="p-2 rounded-xl text-gray-400 hover:text-red-600 hover:bg-red-50 transition-all" title="Hapus">
+                                            <button type="button" @click="confirmDelete(type)" class="p-2 rounded-xl text-slate-600 bg-slate-50 hover:text-rose-700 hover:bg-rose-50 border border-slate-200/80 hover:border-rose-200 transition-all cursor-pointer" title="Hapus" :aria-label="`Hapus ${type.name}`">
                                                <TrashIcon class="w-4 h-4" />
                                             </button>
                                         </div>

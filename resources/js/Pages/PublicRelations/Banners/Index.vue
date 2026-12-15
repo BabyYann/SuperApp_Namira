@@ -152,16 +152,18 @@ const perPage = computed(() => props.banners.per_page || props.banners.meta?.per
                                     </span>
                                 </td>
                                 <td class="p-5 text-right">
-                                    <div class="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-all transform translate-x-2 group-hover:translate-x-0">
+                                    <div class="flex justify-end gap-1.5">
                                         <Link :href="route('public-relations.banners.edit', item.id)"
-                                            class="p-2.5 text-gray-400 hover:text-namira-teal hover:bg-teal-50 rounded-xl transition-all duration-200 border border-transparent hover:border-teal-100"
-                                            title="Edit">
-                                            <PencilSquareIcon class="w-5 h-5" />
+                                            class="p-2 text-slate-600 bg-slate-50 hover:text-namira-teal hover:bg-teal-50 rounded-xl transition-all duration-200 border border-slate-200/80 hover:border-teal-200"
+                                            title="Edit"
+                                            :aria-label="`Edit ${item.title || 'banner'}`">
+                                            <PencilSquareIcon class="w-4 h-4" />
                                         </Link>
-                                        <button @click="confirmDelete(item)"
-                                            class="p-2.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all duration-200 border border-transparent hover:border-red-100 cursor-pointer"
-                                            title="Hapus">
-                                            <TrashIcon class="w-5 h-5 pointer-events-none" />
+                                        <button type="button" @click="confirmDelete(item)"
+                                            class="p-2 text-slate-600 bg-slate-50 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all duration-200 border border-slate-200/80 hover:border-rose-200 cursor-pointer"
+                                            title="Hapus"
+                                            :aria-label="`Hapus ${item.title || 'banner'}`">
+                                            <TrashIcon class="w-4 h-4 pointer-events-none" />
                                         </button>
                                     </div>
                                 </td>
