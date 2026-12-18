@@ -1688,9 +1688,9 @@ onMounted(() => {
                                     v-if="applicant.status !== 'enrolled' && !isInactive"
                                     type="button"
                                     @click="openEditModal"
-                                    class="min-h-[40px] px-3 rounded-lg bg-[#FAF9F6] hover:bg-stone-100 border border-[#DDD9CE] text-xs font-bold text-[#0B2820] inline-flex items-center gap-1.5 transition"
+                                    class="min-h-[40px] px-3.5 rounded-lg bg-[#FAF9F6] hover:bg-stone-100 border border-[#DDD9CE] text-xs font-bold text-[#0B2820] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
                                 >
-                                    <PencilSquareIcon class="w-4 h-4" aria-hidden="true" />
+                                    <PencilSquareIcon class="w-4 h-4 shrink-0" aria-hidden="true" />
                                     <span>Edit Biodata</span>
                                 </button>
                             </div>
@@ -1821,7 +1821,7 @@ onMounted(() => {
             closedby="any"
             @pointerdown="handleDialogPointerDown"
             @pointerup="handleDialogPointerUp"
-            class="portal-dialog m-0 mt-auto sm:m-auto w-full sm:max-w-2xl max-h-[90dvh] rounded-t-2xl sm:rounded-2xl bg-white text-stone-900 border border-[#E5E2DA] shadow-2xl p-0 overflow-hidden"
+            class="portal-dialog m-0 mt-auto sm:m-auto w-full max-w-full sm:max-w-2xl max-h-[90dvh] rounded-t-2xl sm:rounded-2xl bg-white text-stone-900 border-t sm:border border-[#E5E2DA] shadow-2xl p-0 overflow-hidden"
         >
             <div class="flex flex-col max-h-[90dvh]">
                 <!-- Sticky Dialog Header -->
