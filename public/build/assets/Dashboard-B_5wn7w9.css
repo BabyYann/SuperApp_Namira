@@ -1,0 +1,1 @@
+html{scroll-padding-bottom:calc(4.5rem + env(safe-area-inset-bottom,0px))}.portal-dialog:modal{overscroll-behavior:contain}.portal-dialog::backdrop{-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);overscroll-behavior:contain;background:#0b28208c;overflow:hidden}
