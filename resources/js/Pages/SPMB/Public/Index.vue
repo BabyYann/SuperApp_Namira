@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue';
 import { Head, Link } from '@inertiajs/vue3';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
@@ -98,6 +98,52 @@ const flowTabs = [
     { key: 'sd_kota', label: 'Alur SD Kota' },
     { key: 'smp', label: 'Alur SMP Namira' },
 ];
+
+// Mobile-only unit selector (Opsi 1) so parents jump straight to any unit without scrolling past 3 tall cards
+const activeMobileUnit = ref('sd');
+const mobileUnitTabs = computed(() => [
+    {
+        key: 'sd',
+        label: 'SD Kraksaan',
+        short: 'SD Kra',
+        status: sdDefaultOpenYear.value ? (sdPrimaryClosed.value ? 'Inden' : 'Buka') : 'Penuh',
+        isOpen: Boolean(sdDefaultOpenYear.value && !sdPrimaryClosed.value),
+    },
+    {
+        key: 'sd_kota',
+        label: 'SD Kota',
+        short: 'SD Kota',
+        status: sdKotaDefaultOpenYear.value ? (sdKotaPrimaryClosed.value ? 'Inden' : 'Buka') : 'Penuh',
+        isOpen: Boolean(sdKotaDefaultOpenYear.value && !sdKotaPrimaryClosed.value),
+    },
+    {
+        key: 'smp',
+        label: 'SMP Namira',
+        short: 'SMP',
+        status: smpDefaultOpenYear.value ? (smpPrimaryClosed.value ? 'Inden' : 'Buka') : 'Penuh',
+        isOpen: Boolean(smpDefaultOpenYear.value && !smpPrimaryClosed.value),
+    },
+    {
+        key: 'tk',
+        label: 'TK & KB',
+        short: 'TK / KB',
+        status: props.tkUnlocked ? 'Buka' : 'Info',
+        isOpen: Boolean(props.tkUnlocked),
+    },
+]);
+
+const selectMobileUnit = (key, shouldScroll = false) => {
+    activeMobileUnit.value = key;
+    if (key !== 'tk') {
+        activeFlow.value = key;
+    }
+    nextTick(() => {
+        ScrollTrigger.refresh();
+        if (shouldScroll) {
+            smoothScrollTo('#jenjang');
+        }
+    });
+};
 
 const stepsByUnit = {
     sd: [
@@ -403,39 +449,41 @@ onMounted(() => {
             });
         });
 
-        // Asymmetric unit cards staggered entrance
-        gsap.utils.toArray('.js-unit-card').forEach((card, i) => {
-            gsap.from(card, {
-                y: 48,
-                opacity: 0,
-                duration: 0.95,
-                delay: i === 0 ? 0 : (i - 1) * 0.12,
-                ease: 'power3.out',
-                scrollTrigger: {
-                    trigger: card,
-                    start: 'top 85%',
-                    once: true,
-                },
-            });
+        // Asymmetric unit cards staggered entrance (Desktop only so mobile tab-switched cards are never stuck at opacity: 0)
+        if (window.innerWidth >= 1024) {
+            gsap.utils.toArray('.js-unit-card').forEach((card, i) => {
+                gsap.from(card, {
+                    y: 48,
+                    opacity: 0,
+                    duration: 0.95,
+                    delay: i === 0 ? 0 : (i - 1) * 0.12,
+                    ease: 'power3.out',
+                    scrollTrigger: {
+                        trigger: card,
+                        start: 'top 85%',
+                        once: true,
+                    },
+                });
 
-            const img = card.querySelector('.js-unit-photo');
-            if (img) {
-                gsap.fromTo(
-                    img,
-                    { scale: 1.12 },
-                    {
-                        scale: 1.0,
-                        ease: 'none',
-                        scrollTrigger: {
-                            trigger: card,
-                            start: 'top bottom',
-                            end: 'bottom top',
-                            scrub: true,
-                        },
-                    }
-                );
-            }
-        });
+                const img = card.querySelector('.js-unit-photo');
+                if (img) {
+                    gsap.fromTo(
+                        img,
+                        { scale: 1.12 },
+                        {
+                            scale: 1.0,
+                            ease: 'none',
+                            scrollTrigger: {
+                                trigger: card,
+                                start: 'top bottom',
+                                end: 'bottom top',
+                                scrub: true,
+                            },
+                        }
+                    );
+                }
+            });
+        }
 
         // Scroll-drawn golden progress spine along the 5-step Alur section
         gsap.fromTo(
@@ -584,11 +632,11 @@ onUnmounted(() => {
         </div>
 
         <!-- ==================== SECTION 1: ASYMMETRIC ARCHITECTURAL HERO ==================== -->
-        <section class="js-hero-section relative pt-10 sm:pt-14 lg:pt-20 pb-14 sm:pb-20 lg:pb-24">
+        <section class="js-hero-section relative pt-7 sm:pt-12 lg:pt-20 pb-10 sm:pb-16 lg:pb-24">
             <div class="max-w-[1320px] mx-auto px-5 sm:px-8 lg:px-10">
-                <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
                     <!-- Left 7 Cols: Editorial Typography & Actions -->
-                    <div class="lg:col-span-7 space-y-7">
+                    <div class="lg:col-span-7 space-y-5 sm:space-y-7">
                         <!-- Eyebrow -->
                         <div class="js-hero-eyebrow inline-flex items-center gap-3 text-[11px] font-mono-code uppercase tracking-[0.2em] text-[#0B2820]/75">
                             <span class="relative flex h-2 w-2">
@@ -646,8 +694,32 @@ onUnmounted(() => {
                             </button>
                         </div>
 
+                        <!-- Mobile Quick-Jump Unit Shortcuts (Above-the-fold direct access to any unit) -->
+                        <div class="lg:hidden pt-1">
+                            <span class="block font-mono-code text-[10px] uppercase tracking-[0.18em] text-[#9C7026] font-semibold mb-2">
+                                Lompat Langsung ke Unit
+                            </span>
+                            <div class="grid grid-cols-2 gap-2">
+                                <button
+                                    v-for="tab in mobileUnitTabs"
+                                    :key="`hero-jump-${tab.key}`"
+                                    type="button"
+                                    @click="selectMobileUnit(tab.key, true)"
+                                    class="group min-h-[48px] px-3.5 py-2.5 rounded-2xl bg-white border border-[#0B2820]/12 active:scale-[0.98] active:bg-[#0B2820] flex items-center justify-between gap-2 text-left transition cursor-pointer shadow-[0_6px_18px_-14px_rgba(11,40,32,0.28)]"
+                                >
+                                    <span class="text-xs font-extrabold text-[#0B2820] group-active:text-[#F6F2E9] truncate">{{ tab.label }}</span>
+                                    <span
+                                        class="px-2 py-0.5 rounded-full font-mono-code text-[9px] font-bold uppercase tracking-[0.08em] shrink-0"
+                                        :class="tab.isOpen ? 'bg-[#0B2820] text-[#DFB86B]' : 'bg-[#ECE5D6] text-[#0B2820]/75'"
+                                    >
+                                        {{ tab.status }}
+                                    </span>
+                                </button>
+                            </div>
+                        </div>
+
                         <!-- Architectural Hairline Metrics Strip -->
-                        <div class="pt-6 mt-2 border-t border-[#0B2820]/12 grid grid-cols-3 gap-4 sm:gap-8 max-w-xl">
+                        <div class="pt-5 sm:pt-6 mt-1 sm:mt-2 border-t border-[#0B2820]/12 grid grid-cols-3 gap-4 sm:gap-8 max-w-xl">
                             <div class="js-hero-stat">
                                 <span class="block font-mono-code text-[10px] uppercase tracking-[0.16em] text-[#9C7026] font-semibold">01 / Mutu</span>
                                 <span class="block text-sm sm:text-base font-extrabold text-[#0B2820] mt-1">Akreditasi Unggul</span>
@@ -665,7 +737,7 @@ onUnmounted(() => {
 
                     <!-- Right 5 Cols: Framed Campus Photography with Scrub Parallax & Editorial Seal -->
                     <div class="lg:col-span-5 relative">
-                        <div class="js-hero-frame relative rounded-[28px] overflow-hidden aspect-[4/4.6] bg-[#0B2820] shadow-[0_30px_70px_-24px_rgba(11,40,32,0.35)] border border-[#0B2820]/10">
+                        <div class="js-hero-frame relative rounded-[24px] lg:rounded-[28px] overflow-hidden aspect-[16/9] sm:aspect-[4/3] lg:aspect-[4/4.6] bg-[#0B2820] shadow-[0_30px_70px_-24px_rgba(11,40,32,0.35)] border border-[#0B2820]/10">
                             <img
                                 src="/images/landing/banner-2.webp"
                                 alt="Lingkungan Kampus Sekolah Islam Namira"
@@ -740,22 +812,54 @@ onUnmounted(() => {
         </div>
 
         <!-- ==================== SECTION 3: ASYMMETRIC EDITORIAL JENJANG SHOWCASE ==================== -->
-        <section id="jenjang" class="py-20 sm:py-28">
+        <section id="jenjang" class="py-12 sm:py-16 lg:py-28">
             <div class="max-w-[1320px] mx-auto px-5 sm:px-8 lg:px-10">
                 <!-- Editorial Section Header (Asymmetric Split) -->
-                <div class="js-reveal-heading flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-10 mb-10 border-b border-[#0B2820]/12">
+                <div class="js-reveal-heading flex flex-col lg:flex-row lg:items-end justify-between gap-4 lg:gap-6 pb-6 mb-5 lg:pb-10 lg:mb-10 border-b border-[#0B2820]/12">
                     <div>
                         <span class="block font-mono-code text-[11px] uppercase tracking-[0.22em] text-[#9C7026] font-semibold">
                             01 / Pilihan Jenjang Pendidikan
                         </span>
-                        <h2 class="text-3xl sm:text-5xl font-extrabold tracking-[-0.03em] text-[#0B2820] mt-2 leading-[1.05]">
+                        <h2 class="text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-[-0.03em] text-[#0B2820] mt-2 leading-[1.06]">
                             Pilih satuan pendidikan <br class="hidden sm:inline" />
                             <em class="font-editorial font-normal italic text-[#9C7026] tracking-normal">sesuai tahap ananda.</em>
                         </h2>
                     </div>
-                    <p class="text-xs sm:text-sm text-[#0B2820]/65 max-w-sm leading-relaxed">
+                    <p class="hidden sm:block text-xs sm:text-sm text-[#0B2820]/65 max-w-sm leading-relaxed">
                         Setiap unit memiliki kurikulum terintegrasi dengan jalur pendaftaran transparan serta pendampingan langsung panitia.
                     </p>
+                </div>
+
+                <!-- Mobile Unit Segmented Tab Bar (< lg only) — Instant 1-tap switching, zero long scrolling -->
+                <div
+                    role="tablist"
+                    aria-label="Pilih jenjang pendidikan"
+                    class="lg:hidden sticky top-[76px] z-30 mb-4 p-1.5 rounded-2xl bg-[#ECE5D6]/95 backdrop-blur-md border border-[#0B2820]/12 grid grid-cols-4 gap-1 shadow-[0_10px_24px_-16px_rgba(11,40,32,0.35)]"
+                >
+                    <button
+                        v-for="tab in mobileUnitTabs"
+                        :key="`unit-tab-${tab.key}`"
+                        type="button"
+                        role="tab"
+                        :aria-selected="activeMobileUnit === tab.key"
+                        @click="selectMobileUnit(tab.key, false)"
+                        class="relative min-h-[44px] px-1.5 py-2 rounded-xl text-[11px] font-bold leading-tight transition-colors cursor-pointer flex flex-col items-center justify-center gap-0.5"
+                        :class="activeMobileUnit === tab.key ? 'text-[#F6F2E9]' : 'text-[#0B2820]/75'"
+                    >
+                        <Motion
+                            v-if="activeMobileUnit === tab.key"
+                            layout-id="active-mobile-unit-pill"
+                            :transition="{ type: 'spring', stiffness: 420, damping: 32 }"
+                            class="absolute inset-0 rounded-xl bg-[#0B2820]"
+                        />
+                        <span class="relative z-10 whitespace-nowrap">{{ tab.short }}</span>
+                        <span
+                            class="relative z-10 font-mono-code text-[8.5px] uppercase tracking-[0.06em]"
+                            :class="activeMobileUnit === tab.key ? 'text-[#DFB86B]' : 'text-[#9C7026]'"
+                        >
+                            {{ tab.status }}
+                        </span>
+                    </button>
                 </div>
 
                 <!-- ROW 1: FULL-WIDTH FLAGSHIP CARD — SD NAMIRA KRAKSAAN -->
@@ -763,6 +867,7 @@ onUnmounted(() => {
                     :while-hover="{ y: -4 }"
                     :transition="{ type: 'spring', stiffness: 320, damping: 28 }"
                     class="js-unit-card"
+                    :class="activeMobileUnit === 'sd' ? 'block' : 'hidden lg:block'"
                 >
                     <article
                         ref="flagshipRef"
@@ -781,7 +886,7 @@ onUnmounted(() => {
 
                         <div class="grid grid-cols-1 lg:grid-cols-12 relative z-10">
                             <!-- Photo Wing (5 cols) -->
-                            <div class="lg:col-span-5 relative min-h-[250px] sm:min-h-[320px] lg:min-h-full overflow-hidden bg-[#071D17]">
+                            <div class="lg:col-span-5 relative min-h-[190px] sm:min-h-[260px] lg:min-h-full overflow-hidden bg-[#071D17]">
                                 <img
                                     src="/images/landing/banner-1.webp"
                                     alt="Kampus SD Namira Kraksaan"
@@ -893,17 +998,21 @@ onUnmounted(() => {
                 </Motion>
 
                 <!-- ROW 2: ARCHITECTURAL 6/6 SPLIT — SD NAMIRA KOTA PROBOLINGGO + SMP NAMIRA -->
-                <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 mt-6">
+                <div
+                    class="grid-cols-1 lg:grid-cols-12 gap-6 lg:mt-6"
+                    :class="activeMobileUnit === 'sd_kota' || activeMobileUnit === 'smp' ? 'grid mt-0' : 'hidden lg:grid'"
+                >
                     <!-- SD NAMIRA KOTA PROBOLINGGO (Left 6 Cols) -->
                     <Motion
                         :while-hover="{ y: -5 }"
                         :transition="{ type: 'spring', stiffness: 320, damping: 28 }"
-                        class="js-unit-card lg:col-span-6 flex"
+                        class="js-unit-card lg:col-span-6"
+                        :class="activeMobileUnit === 'sd_kota' ? 'flex' : 'hidden lg:flex'"
                     >
                         <article class="w-full rounded-[28px] bg-white border border-[#0B2820]/10 overflow-hidden shadow-[0_18px_45px_-28px_rgba(11,40,32,0.22)] flex flex-col justify-between">
                             <div>
                                 <!-- Editorial Media Strip -->
-                                <div class="relative h-52 sm:h-60 overflow-hidden bg-[#0F3328]">
+                                <div class="relative h-44 sm:h-56 lg:h-60 overflow-hidden bg-[#0F3328]">
                                     <img
                                         src="/images/landing/banner-2.webp"
                                         alt="Kampus SD Namira Kota Probolinggo"
@@ -1024,12 +1133,13 @@ onUnmounted(() => {
                     <Motion
                         :while-hover="{ y: -5 }"
                         :transition="{ type: 'spring', stiffness: 320, damping: 28 }"
-                        class="js-unit-card lg:col-span-6 flex"
+                        class="js-unit-card lg:col-span-6"
+                        :class="activeMobileUnit === 'smp' ? 'flex' : 'hidden lg:flex'"
                     >
                         <article class="w-full rounded-[28px] bg-white border border-[#0B2820]/10 overflow-hidden shadow-[0_18px_45px_-28px_rgba(11,40,32,0.22)] flex flex-col justify-between">
                             <div>
                                 <!-- Editorial Media Strip -->
-                                <div class="relative h-52 sm:h-60 overflow-hidden bg-[#162C46]">
+                                <div class="relative h-44 sm:h-56 lg:h-60 overflow-hidden bg-[#162C46]">
                                     <img
                                         src="/images/landing/photo-smp.webp"
                                         alt="Gedung SMP Namira"
@@ -1150,11 +1260,12 @@ onUnmounted(() => {
                 <Motion
                     :while-hover="{ y: -4 }"
                     :transition="{ type: 'spring', stiffness: 320, damping: 28 }"
-                    class="js-unit-card mt-6"
+                    class="js-unit-card lg:mt-6"
+                    :class="activeMobileUnit === 'tk' ? 'block mt-0' : 'hidden lg:block'"
                 >
                     <article class="rounded-[28px] bg-[#ECE5D6] border border-[#0B2820]/12 overflow-hidden">
                         <div class="grid grid-cols-1 lg:grid-cols-12">
-                            <div class="lg:col-span-4 relative min-h-[220px] lg:min-h-full overflow-hidden bg-[#2C2418]">
+                            <div class="lg:col-span-4 relative min-h-[180px] sm:min-h-[220px] lg:min-h-full overflow-hidden bg-[#2C2418]">
                                 <img
                                     src="/images/landing/banner-3.webp"
                                     alt="Lingkungan TK & KB Namira"
